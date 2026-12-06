@@ -173,6 +173,10 @@ SEGMENTS = DEFAULT_SEGMENTS
 # ----------------------------------------------------------------------
 PITCH_LINE = None
 
+#   PITCH_OFFSETS : per-frame semitone offsets produced by the node graph's pitch output, or None.
+#   Applied right after the pitch line: voiced frames are shifted, unvoiced/silent frames stay as-is.
+PITCH_OFFSETS = None
+
 # ----------------------------------------------------------------------
 # [2] Pitch-shift parameters (global defaults, overridable per segment by the
 #     same-named keys in SEGMENTS)
@@ -1459,6 +1463,25 @@ def _apply_pitch_line(f0: np.ndarray, n_out: int, sr: int, fp: float,
     return f0_new, silent
 
 
+def _apply_pitch_offsets(f0: np.ndarray, n_out: int, offsets):
+    """Shift f0 by the node-graph pitch offsets (semitones relative to the pitch line, per frame).
+
+    Only voiced frames are shifted: an f0 of 0 marks an unvoiced frame (fricative / plosive) and
+    giving it a fundamental would turn the consonant into a sung vowel.
+    """
+    if offsets is None:
+        return f0
+    n = min(n_out, len(offsets))
+    if n <= 0:
+        return f0
+    values = np.asarray(offsets[:n], dtype=np.float64)
+    mask = np.isfinite(values) & (np.abs(values) > 1e-9) & (f0[:n] > 0.0)
+    if mask.any():
+        f0[:n][mask] = f0[:n][mask] * (2.0 ** (values[mask] / 12.0))
+    print(f"[Pitch graph] offset curve shifted {int(mask.sum())}/{n} voiced frames")
+    return f0
+
+
 def _splice_breath(br_a: np.ndarray, br_b: np.ndarray,
                    ma: int, mb: int, over: int, sr: int, fp: float,
                    protect_head: bool = False) -> np.ndarray:
@@ -2061,6 +2084,8 @@ def synthesize(segments,
                *,
                # [1.1] per-frame pitch line (None = disabled)
                pitch_line=PITCH_LINE,
+               # [1.1b] node-graph pitch offsets on top of the pitch line (None = disabled)
+               pitch_offsets=PITCH_OFFSETS,
                # [1.2] v3 lyric-driven curves: {key: [value per frame]} / (frames, 7) Hz / frames per beat
                frame_curves=None,
                formant_targets=None,
@@ -2181,6 +2206,7 @@ def synthesize(segments,
         OUTPUT_FRAMES_TXT=frames_txt,
         # [1.1]
         PITCH_LINE=pitch_line,
+        PITCH_OFFSETS=pitch_offsets,
         # [1.2] lyric-driven per-frame curves and formant targets
         FRAME_CURVES=frame_curves,
         FORMANT_TARGETS=formant_targets,
@@ -2421,6 +2447,9 @@ def run() -> vl.WAVAudio:
     #      (forced mute later, including breath)
     with _perf_span("stage.pitch_line"):
         f0_out, pl_silent = _apply_pitch_line(f0_out, n_out, sr, fp, PITCH_LINE)
+    # 5.5b) Node-graph pitch: the graph's pitch output shifts the covered pitch curve in semitones.
+    with _perf_span("stage.pitch_graph"):
+        f0_out = _apply_pitch_offsets(f0_out, n_out, PITCH_OFFSETS)
     # 5.6) f0 sanity audit before synthesis: an isolated 0 inside a voiced run makes the
     #      vocoder switch to unvoiced for a single frame and back -> audible pop.  Repair it.
     n_nan = int(np.count_nonzero(~np.isfinite(f0_out)))

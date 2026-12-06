@@ -73,6 +73,7 @@ public static class NodeText
         NodeKind.VoicebankData => LanguageService.Translate("当前歌手声库"),
         NodeKind.FieldDecompose => Field(VoicebankField.Get(node.Field)),
         NodeKind.PitchLine => LanguageService.Translate("PIT 曲线"),
+        NodeKind.PitchOutput => LanguageService.Translate("半音 → 最终音高"),
         NodeKind.FormantPosition => LanguageService.Translate("F1~F7 → 位置"),
         NodeKind.FormantGain => LanguageService.Translate("F1~F7 → 增益"),
         NodeKind.FormantBandwidth => LanguageService.Translate("F1~F7 → 带宽"),

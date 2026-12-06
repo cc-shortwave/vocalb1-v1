@@ -72,6 +72,13 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     private string _analysisBankName = string.Empty;
     private string _analysisCurrentSample = string.Empty;
     private int _analysisRunning;
+    private bool _isRendering;
+    private double _renderProgress;
+    private string _renderStageText = string.Empty;
+    private double _cpuUsage;
+    private double _appCpuUsage;
+    private readonly CpuUsageMeter _cpuMeter = new();
+    private readonly DispatcherTimer _cpuTimer;
     private bool _isPencil;
     private bool _isLightTheme;
     private bool _languageReady;
@@ -155,7 +162,6 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         RenderCommand = new AsyncRelayCommand(_ => RenderAsync(), _ => !IsBusy, ReportError);
         CancelRenderCommand = new RelayCommand(_ => _renderCts?.Cancel(), _ => IsBusy);
         PlayCommand = new RelayCommand(_ => TogglePlay());
-        StopCommand = new RelayCommand(_ => StopPlayback());
 
         ToggleThemeCommand = new RelayCommand(_ => ToggleTheme());
         ImportLanguageCommand = new RelayCommand(_ => ImportLanguagePack());
@@ -183,6 +189,17 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             Interval = TimeSpan.FromMilliseconds(33),
         };
         _playheadTimer.Tick += (_, _) => SyncPlayheadFromPlayback();
+
+        // Render overlay CPU readout: two samples per second are enough to see the load.
+        _cpuTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(500),
+        };
+        _cpuTimer.Tick += (_, _) =>
+        {
+            CpuUsage = _cpuMeter.Sample();
+            AppCpuUsage = _cpuMeter.SampleProcessTree();
+        };
         _services.Playback.PlaybackStopped += (_, _) => Dispatch(() =>
         {
             _playheadTimer.Stop();
@@ -280,7 +297,6 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     public ICommand RenderCommand { get; }
     public ICommand CancelRenderCommand { get; }
     public ICommand PlayCommand { get; }
-    public ICommand StopCommand { get; }
     public ICommand ToggleThemeCommand { get; }
     public ICommand ImportLanguageCommand { get; }
     public ICommand OpenHelpCommand { get; }
@@ -369,8 +385,16 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     public bool IsPlaying
     {
         get => _isPlaying;
-        private set => SetProperty(ref _isPlaying, value);
+        private set
+        {
+            if (!SetProperty(ref _isPlaying, value))
+                return;
+            OnPropertyChanged(nameof(TransportLabel));
+        }
     }
+
+    /// <summary>Caption of the combined play/stop button; the same button toggles both states.</summary>
+    public string TransportLabel => LanguageService.Translate(IsPlaying ? "停止" : "播放");
 
     /// <summary>
     /// True while a voicebank is being decomposed. The window shows a modal overlay with the progress
@@ -401,6 +425,44 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     {
         get => _analysisCurrentSample;
         private set => SetProperty(ref _analysisCurrentSample, value);
+    }
+
+    /// <summary>
+    /// True while the project is being rendered. The window shows the same modal overlay as the
+    /// voicebank decomposition, so the project cannot be edited while the files are being produced.
+    /// </summary>
+    public bool IsRendering
+    {
+        get => _isRendering;
+        private set => SetProperty(ref _isRendering, value);
+    }
+
+    /// <summary>Overall render progress, 0..1 (per-singer share plus the engine's per-segment ticks).</summary>
+    public double RenderProgress
+    {
+        get => _renderProgress;
+        private set => SetProperty(ref _renderProgress, Math.Clamp(value, 0, 1));
+    }
+
+    /// <summary>Line under the render progress bar, for example "正在合并音轨…".</summary>
+    public string RenderStageText
+    {
+        get => _renderStageText;
+        private set => SetProperty(ref _renderStageText, value);
+    }
+
+    /// <summary>System-wide CPU usage in percent while a render runs, refreshed twice per second.</summary>
+    public double CpuUsage
+    {
+        get => _cpuUsage;
+        private set => SetProperty(ref _cpuUsage, Math.Clamp(value, 0, 100));
+    }
+
+    /// <summary>CPU usage of this app and its Python render processes, in percent of the whole machine.</summary>
+    public double AppCpuUsage
+    {
+        get => _appCpuUsage;
+        private set => SetProperty(ref _appCpuUsage, Math.Clamp(value, 0, 100));
     }
 
     public string StatusText
@@ -1514,6 +1576,26 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
 
         Interlocked.Exchange(ref _analysisRunning, 0);
         IsAnalyzingVoicebank = false;
+    }
+
+    /// <summary>Opens the modal render overlay with the same lock and progress bar as the decomposition.</summary>
+    private void BeginRenderUi()
+    {
+        RenderProgress = 0;
+        RenderStageText = LanguageService.Translate("准备渲染");
+        CpuUsage = 0;
+        AppCpuUsage = 0;
+        _cpuMeter.Reset();
+        _cpuMeter.Sample();
+        _cpuMeter.SampleProcessTree();
+        _cpuTimer.Start();
+        IsRendering = true;
+    }
+
+    private void EndRenderUi()
+    {
+        _cpuTimer.Stop();
+        IsRendering = false;
     }
 
     private void RefreshFormantInfo()
@@ -2794,7 +2876,11 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
 
         _renderCts = new CancellationTokenSource();
         IsBusy = true;
+        BeginRenderUi();
         SetStatus("渲染 {0} 个歌手…", singers.Count);
+
+        // Additional per-singer engines are owned by this render and shut down when it ends.
+        var extraEngines = new List<IRenderEngine>();
 
         try
         {
@@ -2829,26 +2915,83 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
 
             Directory.CreateDirectory(singerFolder);
 
-            var outputs = new List<string>();
-            for (var i = 0; i < singers.Count; i++)
+            // One engine (its own Python process) per singer, so every singer renders on its own thread
+            // instead of queueing behind the others. The shared engine handles the first singer.
+            var engines = new IRenderEngine[singers.Count];
+            engines[0] = _services.Engine;
+            for (var k = 1; k < singers.Count; k++)
             {
-                var singer = singers[i];
-                var plan = SingerRenderPlan.Build(_project, singer, i, singers.Count);
+                var extra = _services.CreateRenderEngine();
+                extraEngines.Add(extra);
+                engines[k] = extra;
+            }
+
+            var renderToken = _renderCts.Token;
+            if (extraEngines.Count > 0)
+            {
+                RenderStageText = LanguageService.Translate("正在启动 Python 引擎…");
+                await Task.WhenAll(extraEngines.Select(engine => engine.InitializeAsync(renderToken)))
+                    .ConfigureAwait(true);
+            }
+
+            var outputs = new string[singers.Count];
+            var singerProgress = new double[singers.Count];
+
+            async Task<(string? Path, Exception? Error)> RenderSingerAsync(int index)
+            {
+                var singer = singers[index];
+                var plan = SingerRenderPlan.Build(_project, singer, index, singers.Count);
                 ReportUnwiredGraphs(singer);
-                var output = Path.Combine(singerFolder, $"singer_{i + 1:00}.wav");
+                var output = Path.Combine(singerFolder, $"singer_{index + 1:00}.wav");
                 var progress = new Progress<EngineEvent>(e =>
                 {
-                    if (e.Kind == EngineEventKind.Warning)
+                    if (e.Kind == EngineEventKind.Progress)
+                    {
+                        singerProgress[index] = Math.Clamp(e.Progress ?? 0, 0, 1);
+                        RenderProgress = singerProgress.Sum() / singers.Count;
+                    }
+                    else if (e.Kind == EngineEventKind.Warning)
                         AddLog("warn", $"[{singer.Name}] {e.Message}");
                     else
                         AddLog("info", $"[{singer.Name}] {e.Message}");
                 });
-                var result = await _services.Engine.RenderAsync(
-                    new RenderRequest(_project, plan, output), progress, _renderCts.Token);
-                outputs.Add(result.OutputPath);
-                AddLog("info", LanguageService.TranslateFormat("歌手「{0}」完成：{1:0.0}s。", singer.Name, result.DurationSeconds));
+
+                try
+                {
+                    var result = await engines[index]
+                        .RenderAsync(new RenderRequest(_project, plan, output), progress, renderToken)
+                        .ConfigureAwait(true);
+                    singerProgress[index] = 1;
+                    RenderProgress = singerProgress.Sum() / singers.Count;
+                    AddLog("info", LanguageService.TranslateFormat(
+                        "歌手「{0}」完成：{1:0.0}s。", singer.Name, result.DurationSeconds));
+                    return (result.OutputPath, null);
+                }
+                catch (Exception ex)
+                {
+                    // A failing singer aborts the others instead of letting a doomed mix finish.
+                    if (ex is not OperationCanceledException)
+                        _renderCts?.Cancel();
+                    return (null, ex);
+                }
             }
 
+            RenderStageText = LanguageService.TranslateFormat("渲染 {0} 个歌手…", singers.Count);
+            var outcomes = await Task.WhenAll(
+                Enumerable.Range(0, singers.Count).Select(RenderSingerAsync)).ConfigureAwait(true);
+
+            var failure = outcomes
+                .Select(o => o.Error)
+                .FirstOrDefault(e => e is not null and not OperationCanceledException);
+            if (failure is not null)
+                throw failure;
+            if (outcomes.Any(o => o.Error is OperationCanceledException))
+                throw new OperationCanceledException(renderToken);
+
+            for (var i = 0; i < outputs.Length; i++)
+                outputs[i] = outcomes[i].Path!;
+
+            RenderStageText = LanguageService.Translate("正在合并音轨…");
             TrackMixer.Mix(outputs, mixPath, _project.Singers[0].ParameterSetId is { } id
                 ? _project.FindParameterSet(id)?.Base.BitDepth ?? 16
                 : 16);
@@ -2870,8 +3013,22 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         finally
         {
             TryDeleteDirectory(singerFolder);
+            // Per-singer engines only exist for this render; shut their Python processes down again.
+            foreach (var engine in extraEngines)
+            {
+                try
+                {
+                    await engine.DisposeAsync().ConfigureAwait(true);
+                }
+                catch
+                {
+                    // Best effort: the render result is already decided at this point.
+                }
+            }
+
             _renderCts?.Dispose();
             _renderCts = null;
+            EndRenderUi();
             IsBusy = false;
         }
     }
@@ -3119,6 +3276,7 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     public void RefreshLanguageText()
     {
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(TransportLabel));
         OnPropertyChanged(nameof(PreviewInfo));
         OnPropertyChanged(nameof(RollModeText));
         OnPropertyChanged(nameof(ThemeToggleText));

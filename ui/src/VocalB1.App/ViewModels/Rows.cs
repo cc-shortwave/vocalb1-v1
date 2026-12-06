@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.ObjectModel;
 using System.IO;
 using VocalB1.App.Controls;
 using VocalB1.App.Infrastructure;
@@ -335,12 +336,20 @@ public sealed class ParameterKeyRow(ParameterKeys.Definition definition) : Obser
 public sealed class NodeRow : ObservableObject
 {
     private readonly ParameterNodeGraph _graph;
+    private double _previewYMin = double.NaN;
+    private double _previewYMax = double.NaN;
 
     public NodeRow(ParameterNode model, ParameterNodeGraph graph, Action? onChanged = null)
     {
         Model = model;
         _graph = graph;
         Changed = onChanged;
+
+        foreach (var point in Model.Curve.Points)
+            CurvePoints.Add(new CurvePointRow(this, point));
+
+        AddCurvePointCommand = new RelayCommand(_ => AddCurvePoint());
+        RemoveCurvePointCommand = new RelayCommand(parameter => RemoveCurvePoint(parameter as CurvePointRow));
     }
 
     public ParameterNode Model { get; }
@@ -364,8 +373,9 @@ public sealed class NodeRow : ObservableObject
                 Model.ScriptPath = PythonNodeSandbox.SampleAveragePath;
             _graph.Links.RemoveAll(l =>
                 l.ToNode == Model.Id && l.ToSocket >= NodeCatalog.Get(value).Inputs.Length);
+            ResetPreviewRange();
             Touch(nameof(Kind), nameof(KindTitle), nameof(Subtitle), nameof(Preview),
-                nameof(InputDefaultsText), nameof(ScriptPath));
+                nameof(InputDefaultsText), nameof(ScriptPath), nameof(PreviewYMin), nameof(PreviewYMax));
         }
     }
 
@@ -624,29 +634,12 @@ public sealed class NodeRow : ObservableObject
         }
     }
 
-    /// <summary>Editable curve: "拍:值, 拍:值, ...".</summary>
-    public string CurveText
-    {
-        get => string.Join(", ", Model.Curve.Points.Select(p => $"{p.Beat:0.##}:{p.Value:0.###}"));
-        set
-        {
-            var points = new List<ParameterCurvePoint>();
-            foreach (var part in (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var pair = part.Split(':', StringSplitOptions.TrimEntries);
-                if (pair.Length != 2
-                    || !double.TryParse(pair[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var beat)
-                    || !double.TryParse(pair[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
-                {
-                    throw new FormatException($"曲线节点「{part.Trim()}」应为 拍:值。");
-                }
-                points.Add(new ParameterCurvePoint { Beat = beat, Value = val });
-            }
-            Model.Curve.Points.Clear();
-            Model.Curve.Points.AddRange(points.OrderBy(p => p.Beat));
-            Touch(nameof(CurveText), nameof(Subtitle), nameof(Preview));
-        }
-    }
+    /// <summary>Editable keys of a time-curve node, one row per point.</summary>
+    public ObservableCollection<CurvePointRow> CurvePoints { get; } = [];
+
+    public RelayCommand AddCurvePointCommand { get; }
+
+    public RelayCommand RemoveCurvePointCommand { get; }
 
     /// <summary>Sampled shape of this node, for the graphical preview.</summary>
     public IReadOnlyList<double> Preview
@@ -658,7 +651,7 @@ public sealed class NodeRow : ObservableObject
             {
                 case NodeKind.TimeCurve:
                 {
-                    var points = Model.Curve.Points;
+                    var points = Model.Curve.Points.OrderBy(p => p.Beat).ToList();
                     if (points.Count < 2)
                         return [];
                     var from = points[0].Beat;
@@ -716,8 +709,173 @@ public sealed class NodeRow : ObservableObject
         }
     }
 
+    /// <summary>Key points drawn on the preview chart; dragging one updates the curve in place.</summary>
+    public IReadOnlyList<PreviewPointHandle>? PreviewPoints
+    {
+        get
+        {
+            if (Model.Kind != NodeKind.TimeCurve)
+                return null;
+            var ordered = Model.Curve.Points.OrderBy(p => p.Beat).ToList();
+            if (ordered.Count == 0)
+                return null;
+            return ordered.Select((p, i) => new PreviewPointHandle(i, p.Beat, p.Value)).ToList();
+        }
+    }
+
+    /// <summary>Left edge of the preview chart's beat axis.</summary>
+    public double PreviewXStart => Model.Kind == NodeKind.TimeCurve
+        ? Model.Curve.Points.Select(p => p.Beat).DefaultIfEmpty(0).Min()
+        : 0;
+
+    /// <summary>Right edge of the preview chart's beat axis.</summary>
+    public double PreviewXEnd => Model.Kind == NodeKind.TimeCurve
+        ? Model.Curve.Points.Select(p => p.Beat).DefaultIfEmpty(0).Max()
+        : 0;
+
+    /// <summary>
+    /// Fixed value-axis window of the preview chart, captured when the node is opened so dragging or
+    /// editing keys never rescales the chart underneath the cursor.
+    /// </summary>
+    public double PreviewYMin
+    {
+        get
+        {
+            EnsurePreviewYRange();
+            return _previewYMin;
+        }
+    }
+
+    public double PreviewYMax
+    {
+        get
+        {
+            EnsurePreviewYRange();
+            return _previewYMax;
+        }
+    }
+
+    private void EnsurePreviewYRange()
+    {
+        if (!double.IsNaN(_previewYMin))
+            return;
+
+        var min = double.MaxValue;
+        var max = double.MinValue;
+        foreach (var value in Preview)
+        {
+            if (!double.IsFinite(value))
+                continue;
+            min = Math.Min(min, value);
+            max = Math.Max(max, value);
+        }
+
+        if (!double.IsFinite(min) || !double.IsFinite(max))
+        {
+            _previewYMin = 0;
+            _previewYMax = 0;
+            return;
+        }
+
+        if (max - min < 1e-9)
+        {
+            _previewYMin = min - 0.5;
+            _previewYMax = min + 0.5;
+            return;
+        }
+
+        var padding = (max - min) * 0.12;
+        _previewYMin = min - padding;
+        _previewYMax = max + padding;
+    }
+
+    /// <summary>Re-captures the preview window, e.g. after switching node type or reloading a project.</summary>
+    private void ResetPreviewRange()
+    {
+        _previewYMin = double.NaN;
+        _previewYMax = double.NaN;
+    }
+
+    /// <summary>Drag callback from the preview chart: moves one key, clamped between its neighbours.</summary>
+    internal void MoveCurvePoint(int index, double beat, double value)
+    {
+        var ordered = Model.Curve.Points.OrderBy(p => p.Beat).ToList();
+        if (index < 0 || index >= ordered.Count)
+            return;
+
+        var point = ordered[index];
+        var lower = index == 0 ? 0.01 : ordered[index - 1].Beat + 0.01;
+        var upper = index == ordered.Count - 1 ? double.MaxValue : ordered[index + 1].Beat - 0.01;
+        point.Beat = Math.Clamp(beat, lower, Math.Max(lower, upper));
+        point.Value = value;
+
+        foreach (var row in CurvePoints)
+        {
+            if (ReferenceEquals(row.Model, point))
+                row.RefreshFromModel();
+        }
+        NotifyCurveEdited();
+    }
+
+    /// <summary>Caption under the preview chart: the beat span the samples cover.</summary>
+    public string PreviewRange
+    {
+        get
+        {
+            var (from, to) = Model.Kind switch
+            {
+                NodeKind.TimeCurve when Model.Curve.Points.Count >= 2 => (
+                    Model.Curve.Points.Min(p => p.Beat),
+                    Model.Curve.Points.Max(p => p.Beat)),
+                NodeKind.TimeGradient => (Model.StartBeat, Model.EndBeat),
+                _ => (0.0, 0.0),
+            };
+            return Math.Abs(to - from) < 1e-9
+                ? string.Empty
+                : LanguageService.TranslateFormat("拍 {0} → {1}",
+                    from.ToString("0.##", CultureInfo.InvariantCulture),
+                    to.ToString("0.##", CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>Appends one key after the last point so extending the curve takes a single click.</summary>
+    private void AddCurvePoint()
+    {
+        var last = Model.Curve.Points.OrderBy(p => p.Beat).LastOrDefault();
+        var point = new ParameterCurvePoint
+        {
+            Beat = (last?.Beat ?? 0) + 1,
+            Value = last?.Value ?? 0,
+        };
+        Model.Curve.Points.Add(point);
+        CurvePoints.Add(new CurvePointRow(this, point));
+        NotifyCurveEdited();
+    }
+
+    private void RemoveCurvePoint(CurvePointRow? row)
+    {
+        if (row is null)
+            return;
+        Model.Curve.Points.Remove(row.Model);
+        CurvePoints.Remove(row);
+        NotifyCurveEdited();
+    }
+
+    /// <summary>Called by a key row after an edit: repaint the preview and invalidate the render.</summary>
+    internal void NotifyCurveEdited()
+    {
+        OnPropertyChanged(nameof(Preview));
+        OnPropertyChanged(nameof(PreviewPoints));
+        OnPropertyChanged(nameof(PreviewXStart));
+        OnPropertyChanged(nameof(PreviewXEnd));
+        OnPropertyChanged(nameof(PreviewRange));
+        OnPropertyChanged(nameof(Subtitle));
+        Changed?.Invoke();
+    }
+
     public void Refresh()
     {
+        ResetPreviewRange();
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(KindTitle));
         OnPropertyChanged(nameof(Subtitle));
@@ -739,8 +897,14 @@ public sealed class NodeRow : ObservableObject
         OnPropertyChanged(nameof(Amplitude));
         OnPropertyChanged(nameof(ScriptPath));
         OnPropertyChanged(nameof(InputDefaultsText));
-        OnPropertyChanged(nameof(CurveText));
+        OnPropertyChanged(nameof(CurvePoints));
         OnPropertyChanged(nameof(Preview));
+        OnPropertyChanged(nameof(PreviewPoints));
+        OnPropertyChanged(nameof(PreviewXStart));
+        OnPropertyChanged(nameof(PreviewXEnd));
+        OnPropertyChanged(nameof(PreviewYMin));
+        OnPropertyChanged(nameof(PreviewYMax));
+        OnPropertyChanged(nameof(PreviewRange));
     }
 
     private void Touch(params string[] properties)
@@ -748,6 +912,45 @@ public sealed class NodeRow : ObservableObject
         foreach (var property in properties)
             OnPropertyChanged(property);
         Changed?.Invoke();
+    }
+}
+
+/// <summary>One editable key of a time-curve node; edits write straight back to the model curve.</summary>
+public sealed class CurvePointRow(NodeRow owner, ParameterCurvePoint model) : ObservableObject
+{
+    public ParameterCurvePoint Model { get; } = model;
+
+    /// <summary>Re-reads the model after a drag moved this key without going through the setters.</summary>
+    public void RefreshFromModel()
+    {
+        OnPropertyChanged(nameof(Beat));
+        OnPropertyChanged(nameof(Value));
+    }
+
+    public double Beat
+    {
+        get => Model.Beat;
+        set
+        {
+            if (Math.Abs(Model.Beat - value) < 1e-12)
+                return;
+            Model.Beat = value;
+            OnPropertyChanged();
+            owner.NotifyCurveEdited();
+        }
+    }
+
+    public double Value
+    {
+        get => Model.Value;
+        set
+        {
+            if (Math.Abs(Model.Value - value) < 1e-12)
+                return;
+            Model.Value = value;
+            OnPropertyChanged();
+            owner.NotifyCurveEdited();
+        }
     }
 }
 

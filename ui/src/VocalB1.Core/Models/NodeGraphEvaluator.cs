@@ -74,6 +74,33 @@ public sealed class NodeGraphEvaluator
         return result;
     }
 
+    /// <summary>
+    /// Pitch written through the output node's pitch socket (semitones relative to C4), or null when the
+    /// graph has no wired pitch output. An unwired pitch-output input forwards the frame's PIT-line pitch,
+    /// so the default wiring keeps the rendered pitch untouched.
+    /// </summary>
+    public double? EvaluatePitch()
+    {
+        foreach (var output in _graph.Nodes)
+        {
+            if (output.Kind != NodeKind.ParameterOutput || output.Muted)
+                continue;
+            if (_graph.LinkInto(output.Id, ParameterNodeGraph.PitchSocket) is not { } link)
+                continue;
+            if (_graph.Find(link.FromNode) is not { } summary
+                || summary.Kind != NodeKind.PitchOutput)
+                continue;
+            if (summary.Muted)
+                return null;
+
+            return _graph.LinkInto(summary.Id, 0) is { } upstream
+                ? Output(upstream.FromNode, upstream.FromSocket)
+                : _globals.PitchSemitone;
+        }
+
+        return null;
+    }
+
     /// <summary>Writes every key packed by the summary node connected to one output socket.</summary>
     private void WriteSummary(ParameterNode output, int socket, Dictionary<string, double> result)
     {

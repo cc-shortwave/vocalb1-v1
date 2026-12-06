@@ -313,6 +313,7 @@
                                                         IsPencil="{Binding IsPencil}"
                                                         GridDivision="{Binding GridDivision}"
                                                         Revision="{Binding RollRevision}"
+                                                        VoicebankRoot="{Binding SelectedSingerVoicebank}"
                                                         SelectedNoteIndex="{Binding SelectedNoteIndex, Mode=TwoWay}"
                                                         SelectedPitchIndex="{Binding SelectedPitchIndex, Mode=TwoWay}"
                                                         PlayheadBeat="{Binding PlayheadBeat, Mode=TwoWay}"
@@ -663,16 +664,64 @@
                                                      ToolTip="按插口顺序，用逗号分隔，例如 0, 1, 0.5"
                                                      Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Inputs}" />
 
-                                            <TextBlock Text="曲线关键点" FontSize="11" Margin="0,8,0,2"
-                                                       Foreground="{DynamicResource DimBrush}"
-                                                       Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Curve}" />
-                                            <TextBox Text="{Binding CurveText, UpdateSourceTrigger=LostFocus}"
-                                                     ToolTip="格式：拍:值，逗号分隔，例如 0:0, 0.5:1, 1:0"
-                                                     Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Curve}" />
+                                            <Grid Margin="0,8,0,2"
+                                                  Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Curve}">
+                                                <TextBlock Text="曲线关键点" FontSize="11" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource DimBrush}" />
+                                                <Button Content="添加" HorizontalAlignment="Right" FontSize="11"
+                                                        Padding="10,2" Command="{Binding AddCurvePointCommand}" />
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding CurvePoints}"
+                                                          Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Curve}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="8" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid Grid.Column="0">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="拍" FontSize="11" VerticalAlignment="Center"
+                                                                           Margin="0,0,6,0" Foreground="{DynamicResource DimBrush}" />
+                                                                <TextBox Grid.Column="1"
+                                                                         Text="{Binding Beat, UpdateSourceTrigger=LostFocus}" />
+                                                            </Grid>
+                                                            <Grid Grid.Column="2">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="值" FontSize="11" VerticalAlignment="Center"
+                                                                           Margin="0,0,6,0" Foreground="{DynamicResource DimBrush}" />
+                                                                <TextBox Grid.Column="1"
+                                                                         Text="{Binding Value, UpdateSourceTrigger=LostFocus}" />
+                                                            </Grid>
+                                                            <Button Grid.Column="3" Content="✕" Width="26" Padding="0"
+                                                                    Margin="6,0,0,0" ToolTip="删除"
+                                                                    Command="{Binding DataContext.RemoveCurvePointCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
 
                                             <TextBlock Text="节点预览" FontSize="11" Margin="0,8,0,4"
                                                        Foreground="{DynamicResource DimBrush}" />
-                                            <controls:SparklineView Height="64" Values="{Binding Preview}" />
+                                            <controls:SparklineView Height="88"
+                                                                    Values="{Binding Preview}"
+                                                                    Points="{Binding PreviewPoints}"
+                                                                    XStart="{Binding PreviewXStart}"
+                                                                    XEnd="{Binding PreviewXEnd}"
+                                                                    YMin="{Binding PreviewYMin}"
+                                                                    YMax="{Binding PreviewYMax}"
+                                                                    AxisCaption="{Binding PreviewRange}"
+                                                                    PointDragged="OnPreviewPointDragged" />
                                         </StackPanel>
                                     </Border>
                                     <TextBlock Text="在画布上选择节点查看参数；右键画布可添加节点。"
@@ -895,10 +944,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="播放" Padding="10,1" FontSize="11" Command="{Binding PlayCommand}" />
-                    <Button Content="停止" Padding="10,1" FontSize="11" Margin="4,0,0,0" Command="{Binding StopCommand}" />
-                    <Button Content="取消渲染" Padding="10,1" FontSize="11" Margin="4,0,0,0"
-                            Command="{Binding CancelRenderCommand}" />
+                    <Button Content="{Binding TransportLabel}" Padding="10,1" FontSize="11"
+                            Command="{Binding PlayCommand}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
                     <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" />
@@ -910,6 +957,73 @@
                            Foreground="{DynamicResource DimBrush}" VerticalAlignment="Center" />
             </Grid>
         </Border>
+
+        <!-- Render lock: same modal treatment as the voicebank decomposition overlay. -->
+        <Grid x:Name="RenderOverlay" Grid.RowSpan="3"
+              Background="#99000000" Focusable="True"
+              IsVisibleChanged="OnAnalysisOverlayIsVisibleChanged"
+              Visibility="{Binding IsRendering, Converter={StaticResource BoolToVis}}">
+            <Border Width="460" Padding="26,22" CornerRadius="10"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="正在渲染" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding RenderStageText}" Margin="0,6,0,0"
+                               Foreground="{DynamicResource DimBrush}" TextTrimming="CharacterEllipsis" />
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressBar Grid.Column="0" Height="8" Minimum="0" Maximum="1"
+                                     Value="{Binding RenderProgress, Mode=OneWay}" />
+                        <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource DimBrush}"
+                                   Text="{Binding RenderProgress, StringFormat={}{0:P0}}" />
+                    </Grid>
+                    <Expander Header="详情" Style="{StaticResource ParameterDropDown}" Margin="0,10,0,0"
+                              IsExpanded="False">
+                        <StackPanel>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="CPU" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource DimBrush}" />
+                                <ProgressBar Grid.Column="1" Height="6" Margin="8,0" Minimum="0" Maximum="100"
+                                             VerticalAlignment="Center"
+                                             Value="{Binding CpuUsage, Mode=OneWay}" />
+                                <TextBlock Grid.Column="2" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource DimBrush}"
+                                           Text="{Binding CpuUsage, StringFormat={}{0:0}%}" />
+                            </Grid>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="本进程" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource DimBrush}" />
+                                <ProgressBar Grid.Column="1" Height="6" Margin="8,0" Minimum="0" Maximum="100"
+                                             VerticalAlignment="Center"
+                                             Value="{Binding AppCpuUsage, Mode=OneWay}" />
+                                <TextBlock Grid.Column="2" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource DimBrush}"
+                                           Text="{Binding AppCpuUsage, StringFormat={}{0:0}%}" />
+                            </Grid>
+                        </StackPanel>
+                    </Expander>
+                    <TextBlock Text="渲染完成前界面将保持锁定。" Margin="0,8,0,0" FontSize="11"
+                               Foreground="{DynamicResource DimBrush}" />
+                    <Button Content="取消渲染" HorizontalAlignment="Right" Margin="0,14,0,0"
+                            Padding="14,2" Command="{Binding CancelRenderCommand}" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- Voicebank decomposition lock: covers the whole window, blocks every input, shows progress. -->
         <Grid x:Name="AnalysisOverlay" Grid.RowSpan="3"

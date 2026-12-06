@@ -442,6 +442,12 @@
     "歌手「{0}」的声库分解失败，详见日志。": "Decomposition of singer \"{0}\"'s voicebank failed; see the log.",
     "正在分解声库": "Decomposing voicebank",
     "分解完成前界面将保持锁定。": "The interface stays locked until decomposition finishes.",
+    "正在渲染": "Rendering",
+    "准备渲染": "Preparing render",
+    "正在合并音轨…": "Mixing tracks…",
+    "本进程": "This app",
+    "详情": "Details",
+    "渲染完成前界面将保持锁定。": "The interface stays locked until rendering finishes.",
     "渲染 {0} 个歌手…": "Rendering {0} singer(s)…",
     "正在启动 Python 引擎…": "Starting the Python engine…",
     "渲染完成：{0}": "Render complete: {0}",
@@ -680,6 +686,9 @@
     "WAV 音频 (*.wav)": "WAV audio (*.wav)",
     "PIT 线": "PIT line",
     "PIT 曲线": "PIT curve",
+    "音高输出": "Pitch output",
+    "半音 → 最终音高": "Semitones → final pitch",
+    "拍 {0} → {1}": "Beat {0} → {1}",
     "半音": "Semitone",
     "Hz": "Hz",
     "音高差": "Pitch delta",
@@ -718,6 +727,14 @@
     "封存文件": "Sealed archive",
     "是否直接删除原始脚本文件？": "Delete the original script file now?",
     "已删除原始脚本": "Original script deleted",
-    "删除失败": "Delete failed"
+    "删除失败": "Delete failed",
+    "音块信息": "Note info",
+    "平均真实音高": "Average pitch (measured)",
+    "预期音高": "Expected pitch",
+    "长度": "Length",
+    "音对应的字": "Lyric",
+    "实测共振峰位置": "Measured formants",
+    "未分析（请先分析声库）": "Not analyzed (analyze the voicebank first)",
+    "{0:0.00} 拍 · {1:0.00} s": "{0:0.00} beats · {1:0.00} s"
   }
 }
