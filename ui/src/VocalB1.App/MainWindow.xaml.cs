@@ -150,12 +150,16 @@ public partial class MainWindow : Window
             _viewModel?.SeekToBeat(beat);
     }
 
-    /// <summary>While a voicebank is decomposed the overlay is modal: every shortcut is swallowed.</summary>
+    /// <summary>While a voicebank is decomposed or a render runs the overlay is modal: shortcuts are swallowed.</summary>
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_viewModel?.IsAnalyzingVoicebank == true)
+        if (IsModalOverlayActive)
             e.Handled = true;
     }
+
+    /// <summary>True while an overlay owns the window (decomposition or render).</summary>
+    private bool IsModalOverlayActive =>
+        _viewModel?.IsAnalyzingVoicebank == true || _viewModel?.IsRendering == true;
 
     /// <summary>Moves keyboard focus onto the overlay so no editor keeps receiving text input.</summary>
     private void OnAnalysisOverlayIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -166,8 +170,8 @@ public partial class MainWindow : Window
 
     private void OnWindowDragOver(object sender, DragEventArgs e)
     {
-        // The analysis overlay is modal; a file dragged in must not bypass it.
-        if (_viewModel?.IsAnalyzingVoicebank == true)
+        // The analysis/render overlay is modal; a file dragged in must not bypass it.
+        if (IsModalOverlayActive)
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;
@@ -190,7 +194,7 @@ public partial class MainWindow : Window
     private void OnWindowDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (_viewModel?.IsAnalyzingVoicebank == true)
+        if (IsModalOverlayActive)
             return;
 
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -208,6 +212,13 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(() => _viewModel?.ImportUstFromPath(path)));
         else if (string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase))
             Dispatcher.BeginInvoke(new Action(() => _viewModel?.InstallScriptFromPath(path)));
+    }
+
+    /// <summary>Dragging a dot inside the node preview writes the new beat/value back to the curve.</summary>
+    private void OnPreviewPointDragged(object sender, PreviewPointDragEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: NodeRow row })
+            row.MoveCurvePoint(e.Index, e.Beat, e.Value);
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)

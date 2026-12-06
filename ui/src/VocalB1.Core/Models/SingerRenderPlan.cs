@@ -44,6 +44,12 @@ public sealed class SingerRenderPlan
 
     public List<PitchPoint> PitchLine { get; init; } = [];
 
+    /// <summary>
+    /// Per-frame pitch offset in semitones written by the node graph's pitch output, or null when the
+    /// graph leaves the pitch alone. Applied on top of the PIT line by the synthesizer.
+    /// </summary>
+    public double[]? PitchOffsets { get; private set; }
+
     public SynthesisSettings Settings { get; init; } = new();
 
     /// <summary>Frames × 7 formant target positions in Hz, always present.</summary>
@@ -164,16 +170,25 @@ public sealed class SingerRenderPlan
                 double ResolveBase(string key) =>
                     BaseValue(key, formants, unit, plan.FormantProfile, parameters);
 
-                var sharedOutputs = new NodeGraphEvaluator(parameters.Graph, globals,
-                        plan.FormantProfile, ResolveBase)
-                    .EvaluateOutputs();
+                var sharedEvaluator = new NodeGraphEvaluator(parameters.Graph, globals,
+                    plan.FormantProfile, ResolveBase);
+                var sharedOutputs = sharedEvaluator.EvaluateOutputs();
 
-                var overlaid = new NodeGraphEvaluator(singer.Graph, globals,
-                        plan.FormantProfile, ResolveBase,
-                        key => sharedOutputs.TryGetValue(key, out var sharedValue)
-                            ? sharedValue
-                            : ResolveBase(key))
-                    .EvaluateOutputs();
+                var overlayEvaluator = new NodeGraphEvaluator(singer.Graph, globals,
+                    plan.FormantProfile, ResolveBase,
+                    key => sharedOutputs.TryGetValue(key, out var sharedValue)
+                        ? sharedValue
+                        : ResolveBase(key));
+                var overlaid = overlayEvaluator.EvaluateOutputs();
+
+                // The graph's pitch outlet is an offset from the PIT curve: the default wiring feeds the
+                // PIT value itself back in, which yields exactly 0 and leaves the rendered pitch alone.
+                var graphPitch = overlayEvaluator.EvaluatePitch() ?? sharedEvaluator.EvaluatePitch();
+                if (graphPitch is { } writtenPitch && double.IsFinite(writtenPitch))
+                {
+                    plan.PitchOffsets ??= new double[frameCount];
+                    plan.PitchOffsets[frame] = Math.Clamp(writtenPitch - semitone, -36, 36);
+                }
 
                 foreach (var definition in ParameterKeys.All)
                 {

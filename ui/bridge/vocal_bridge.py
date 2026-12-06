@@ -36,6 +36,7 @@ the keyword arguments of synthesize().
 import datetime as _dt
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -102,6 +103,24 @@ class _LineEmitter:
         line = line.rstrip("\r")
         if line.strip():
             _log(self._level, line)
+
+
+class _RenderEmitter(_LineEmitter):
+    """Log emitter that turns the pipeline's per-segment banner into a progress tick.
+
+    The synthesizer prints "===== segment i/n =====" when it starts a segment; forwarding that as
+    progress lets the UI bar advance during a long single-singer render while the log stays intact.
+    """
+
+    _BANNER = re.compile(r"segment\s+(\d+)\s*/\s*(\d+)", re.IGNORECASE)
+
+    def _flush_line(self, line):
+        match = self._BANNER.search(line)
+        if match:
+            done, total = int(match.group(1)), int(match.group(2))
+            if total > 0:
+                _progress(max(0, done - 1) / total, f"segment {done}/{total}")
+        super()._flush_line(line)
 
 
 def _pick(d, *names, default=None):
@@ -268,6 +287,8 @@ def _build_kwargs(project):
 
     kwargs = {
         "pitch_line": _pitch_line(project.get("pitchLine") or project.get("pitch_line")),
+        # Node-graph pitch output, already reduced to per-frame offsets from the pitch line.
+        "pitch_offsets": project.get("pitchOffsets") or project.get("pitch_offsets"),
         "bpm": float(project.get("bpm") or 120.0),
         "time_signature": (
             int(project.get("beatsPerBar") or 3),
@@ -359,7 +380,7 @@ def cmd_render(req, req_id):
         _log("info", f"Rendering {len(segments)} segments -> {output}")
         _progress(0.0, "Starting")
 
-        out_emitter = _LineEmitter("info")
+        out_emitter = _RenderEmitter("info")
         err_emitter = _LineEmitter("warn")
         old_out, old_err = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = out_emitter, err_emitter

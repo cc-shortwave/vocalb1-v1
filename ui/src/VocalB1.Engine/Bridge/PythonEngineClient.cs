@@ -177,6 +177,7 @@ public sealed class PythonEngineClient : IRenderEngine
                     },
                     segments = plan.Segments,
                     pitchLine = plan.PitchLine,
+                    pitchOffsets = plan.PitchOffsets,
                     settings = plan.Settings,
                     frames = new
                     {

@@ -1047,6 +1047,7 @@ internal static class Program
                 },
                 new DictionaryEntry { Text = "あ", Parts = [new DictionaryPart { Audio = "a.wav" }] },
                 new DictionaryEntry { Text = "い", Parts = [new DictionaryPart { Audio = "b.wav" }] },
+                new DictionaryEntry { Text = "え", Parts = [new DictionaryPart { Audio = "a.wav" }] },
             ],
         };
 
@@ -1093,10 +1094,46 @@ internal static class Program
             $"reuse={diff.Reused} add={diff.Added} remove={diff.Removed}");
         Check("歌词 diff：新词接在上一词之后",
             phrase.Text == "きゃ い"
-            && Math.Abs(phrase.Words[2].BeatStart - 4) < 1e-9
-            && Math.Abs(phrase.Words[2].BeatEnd - 5) < 1e-9,
+            && Math.Abs(phrase.Words[2].BeatStart - 5) < 1e-9
+            && Math.Abs(phrase.Words[2].BeatEnd - 6) < 1e-9,
             $"{phrase.Text} / {phrase.Words[2].BeatStart}-{phrase.Words[2].BeatEnd}");
         Check("歌词 diff：旧词音块已移除", lyric.Segments.Count == 3);
+
+        // Changing a syllable in the middle keeps the melody of the slot it replaces, in order.
+        var melodyLyric = new LyricDocument();
+        var melodyPhrase = melodyLyric.Phrase;
+        LyricPhraseComposer.Apply(melodyPhrase,
+            LyricPhraseParser.Parse(dictionary, "あいあ", dir, null).Words,
+            melodyLyric, 1.0, 0, "D4");
+        melodyLyric.Segments[0].DstPitch = "G4";
+        melodyLyric.Segments[1].DstPitch = "A4";
+        melodyLyric.Segments[2].DstPitch = "E4";
+        var melodyIds = melodyLyric.Segments.Select(s => s.Id).ToList();
+
+        var melodyDiff = LyricPhraseComposer.Apply(melodyPhrase,
+            LyricPhraseParser.Parse(dictionary, "あえあ", dir, null).Words,
+            melodyLyric, 1.0, 0, "D4");
+        Check("歌词应用：替换音节保留原旋律音高与音块",
+            melodyLyric.Segments.Count == 3
+            && melodyLyric.Segments.Select(s => s.DstPitch).SequenceEqual(["G4", "A4", "E4"])
+            && melodyLyric.Segments.Select(s => s.Id).SequenceEqual(melodyIds),
+            string.Join(",", melodyLyric.Segments.Select(s => s.DstPitch)));
+        Check("歌词应用：等数量时只换歌词、不动音块",
+            melodyPhrase.Text == "あえあ"
+            && melodyDiff.Reused == 3 && melodyDiff.Added == 0 && melodyDiff.Removed == 0
+            && melodyLyric.Segments.Select(s => s.BeatStart).SequenceEqual([1.0, 2.0, 3.0]),
+            $"{melodyPhrase.Text} / reuse={melodyDiff.Reused} add={melodyDiff.Added} remove={melodyDiff.Removed}");
+
+        // Equal counts must also keep lyric order identical to the note order, whatever the syllables are.
+        var reordered = LyricPhraseComposer.Apply(melodyPhrase,
+            LyricPhraseParser.Parse(dictionary, "ああえ", dir, null).Words,
+            melodyLyric, 1.0, 0, "D4");
+        Check("歌词应用：等数量时歌词顺序与音块顺序一致",
+            melodyPhrase.Text == "ああえ"
+            && melodyLyric.Segments.Select(s => s.DstPitch).SequenceEqual(["G4", "A4", "E4"])
+            && melodyLyric.Segments.Select(s => s.LyricOverride).SequenceEqual(["あ", "あ", "え"])
+            && reordered.Reused == 3 && reordered.Added == 0 && reordered.Removed == 0,
+            $"{melodyPhrase.Text} / {string.Join(",", melodyLyric.Segments.Select(s => s.LyricOverride))}");
 
         // Piano-roll edits sync back into the lyric objects.
         var syncedLyric = new LyricDocument();

@@ -90,8 +90,13 @@ public sealed class PianoRollView : FrameworkElement
     private Brush _bgmLabelBrush = Brushes.LightBlue;
     private Pen _bgmPen = new();
     private Brush _paddingFill = Brushes.Transparent;
+    private Brush _cardFill = Brushes.Transparent;
 
     private DragState? _drag;
+
+    /// <summary>Note whose measured info card is shown by the last right-click; null = no card.</summary>
+    private VoiceSegment? _infoSegment;
+    private Point _infoAnchor;
 
     /// <summary>Right-button pitch brush state (raster paint mode).</summary>
     private bool _brushing;
@@ -206,6 +211,9 @@ public sealed class PianoRollView : FrameworkElement
         _paddingFill = Frozen(new SolidColorBrush(light
             ? Color.FromArgb(0x26, 0x6B, 0x6B, 0x6B)
             : Color.FromArgb(0x3C, 0x6B, 0x6B, 0x6B)));
+
+        // Right-click info card: one step lighter than the roll so it reads as a floating panel.
+        _cardFill = BrushOf("PanelAltBrush", light ? Color.FromRgb(0xF4, 0xF4, 0xF4) : Color.FromRgb(0x2A, 0x2A, 0x2A));
     }
 
     // ------------------------------------------------------------------
@@ -229,6 +237,7 @@ public sealed class PianoRollView : FrameworkElement
         view._drag = null;
         view._brushing = false;
         view._brushViewLocked = false;
+        view._infoSegment = null;
         view.ReleaseCursorClip();
     }
 
@@ -242,7 +251,8 @@ public sealed class PianoRollView : FrameworkElement
 
     public static readonly DependencyProperty ModeProperty = DependencyProperty.Register(
         nameof(Mode), typeof(PianoRollMode), typeof(PianoRollView),
-        new FrameworkPropertyMetadata(PianoRollMode.Notes, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(PianoRollMode.Notes, FrameworkPropertyMetadataOptions.AffectsRender,
+            OnModeChanged));
 
     /// <summary>Pencil tool: left-drag inside the plot draws a new note from press to release.</summary>
     public static readonly DependencyProperty IsPencilProperty = DependencyProperty.Register(
@@ -297,12 +307,24 @@ public sealed class PianoRollView : FrameworkElement
         nameof(BgmDurationBeats), typeof(double), typeof(PianoRollView),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    /// <summary>Switching edit mode dismisses the note info card (it belongs to note mode only).</summary>
+    private static void OnModeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is PianoRollView view)
+            view._infoSegment = null;
+    }
+
     public static readonly DependencyProperty PlayheadBeatProperty = DependencyProperty.Register(
         nameof(PlayheadBeat), typeof(double?), typeof(PianoRollView),
         new FrameworkPropertyMetadata(
             null,
             FrameworkPropertyMetadataOptions.AffectsRender | FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
             OnPlayheadChanged));
+
+    /// <summary>Selected singer's voicebank root; the right-click note info card reads its measured pitch and formants.</summary>
+    public static readonly DependencyProperty VoicebankRootProperty = DependencyProperty.Register(
+        nameof(VoicebankRoot), typeof(string), typeof(PianoRollView),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public LyricDocument? Lyric
     {
@@ -333,6 +355,13 @@ public sealed class PianoRollView : FrameworkElement
     {
         get => (bool)GetValue(IsPencilProperty);
         set => SetValue(IsPencilProperty, value);
+    }
+
+    /// <summary>Voicebank root used by the right-click note info card for measured pitch and formants.</summary>
+    public string? VoicebankRoot
+    {
+        get => (string?)GetValue(VoicebankRootProperty);
+        set => SetValue(VoicebankRootProperty, value);
     }
 
     /// <summary>When true the pitch brush smooths each painted stroke (anti-shake).</summary>
@@ -502,6 +531,7 @@ public sealed class PianoRollView : FrameworkElement
         DrawPlayhead(dc, layout);
         // A track that only holds rests is not empty: the dashed rest blocks are already on screen.
         DrawEmptyHint(dc, layout, segments.Count + (RestRegions?.Count ?? 0), dpi);
+        DrawNoteInfoCard(dc, layout, dpi);
 
         dc.Pop();
     }
@@ -1364,6 +1394,133 @@ public sealed class PianoRollView : FrameworkElement
             layout.Plot.Top + (layout.Plot.Height - hint.Height) / 2));
     }
 
+    /// <summary>
+    /// Right-click note info card, drawn last so it floats above the notes: average measured pitch,
+    /// expected pitch, length, lyric and the voicebank's measured formants of the clicked note.
+    /// </summary>
+    private void DrawNoteInfoCard(DrawingContext dc, RollLayout layout, double dpi)
+    {
+        if (_infoSegment is not { } segment)
+            return;
+
+        const double pad = 10;
+        const double gap = 10;
+        const double rowGap = 4;
+
+        var title = new FormattedText(
+            LanguageService.Translate("音块信息"),
+            CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TextFace, 12, _noteInkBrush, dpi);
+
+        var rows = BuildNoteInfoRows(segment)
+            .Select(row => (
+                Label: new FormattedText(row.Label, CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight, TextFace, 11, _labelBrush, dpi),
+                Value: new FormattedText(row.Value, CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight, TextFace, 11.5, _noteInkBrush, dpi)))
+            .ToList();
+
+        var labelWidth = rows.Count == 0 ? 0 : rows.Max(r => r.Label.Width);
+        var valueWidth = rows.Count == 0 ? 0 : rows.Max(r => r.Value.Width);
+        var rowHeight = rows.Count == 0 ? 0 : rows.Max(r => Math.Max(r.Label.Height, r.Value.Height));
+        var contentWidth = Math.Max(title.Width, labelWidth + gap + valueWidth);
+
+        // Keep the card inside the plot; a very narrow roll trims the value text instead of overflowing.
+        var width = Math.Min(contentWidth + pad * 2, Math.Max(80, layout.Plot.Width - 12));
+        var valueMaxWidth = Math.Max(30, width - pad * 2 - labelWidth - gap);
+        if (valueWidth > valueMaxWidth)
+        {
+            foreach (var row in rows)
+            {
+                row.Value.MaxTextWidth = valueMaxWidth;
+                row.Value.Trimming = TextTrimming.CharacterEllipsis;
+            }
+        }
+
+        var height = pad + title.Height + 8 + rows.Count * (rowHeight + rowGap) - rowGap + pad;
+        var x = _infoAnchor.X + 14;
+        if (x + width > layout.Plot.Right - 6)
+            x = layout.Plot.Right - 6 - width;
+        x = Math.Max(layout.Plot.Left + 6, x);
+        var y = _infoAnchor.Y + 14;
+        if (y + height > layout.Plot.Bottom - 6)
+            y = layout.Plot.Bottom - 6 - height;
+        y = Math.Max(layout.Plot.Top + 6, y);
+
+        var card = new Rect(x, y, width, height);
+        dc.DrawRoundedRectangle(_cardFill, _borderPen, card, 6, 6);
+        dc.DrawText(title, new Point(x + pad, y + pad));
+
+        var separatorY = Math.Round(y + pad + title.Height + 4) + 0.5;
+        dc.DrawLine(_borderPen, new Point(x + pad, separatorY), new Point(x + width - pad, separatorY));
+
+        var rowY = y + pad + title.Height + 8;
+        foreach (var row in rows)
+        {
+            dc.DrawText(row.Label, new Point(x + pad, rowY + (rowHeight - row.Label.Height) / 2));
+            dc.DrawText(row.Value, new Point(x + pad + labelWidth + gap,
+                rowY + (rowHeight - row.Value.Height) / 2));
+            rowY += rowHeight + rowGap;
+        }
+    }
+
+    /// <summary>Rows of the note info card: measured average pitch, expected pitch, length, lyric and measured formants.</summary>
+    private List<(string Label, string Value)> BuildNoteInfoRows(VoiceSegment segment)
+    {
+        var notMeasured = LanguageService.Translate("未分析（请先分析声库）");
+        var realPitch = notMeasured;
+        var formants = notMeasured;
+
+        if (VoicebankAnalysisCache.TryGet(VoicebankRoot, out var analysis)
+            && analysis.TryGetMeasurement(segment.PhonemeLabel, out var measurement))
+        {
+            if (double.IsFinite(measurement.F0Hz) && measurement.F0Hz > 0)
+            {
+                realPitch = string.Format(CultureInfo.InvariantCulture, "{0:0.0} Hz · {1}",
+                    measurement.F0Hz, PitchMath.ToPitchName(PitchMath.HzToSemitones(measurement.F0Hz)));
+            }
+
+            var values = measurement.Formants.Take(7).ToArray();
+            if (values.Length == 7 && values.All(v => double.IsFinite(v) && v > 0))
+            {
+                formants = string.Join(" / ", values.Select((value, index) =>
+                    string.Format(CultureInfo.InvariantCulture, "F{0} {1:0}", index + 1, value))) + " Hz";
+            }
+        }
+
+        var expected = PitchMath.Normalize(segment.DstPitch);
+        if (PitchMath.TryParseSemitones(segment.DstPitch, out var semitones))
+        {
+            expected = string.Format(CultureInfo.InvariantCulture, "{0} · {1:0.0} Hz",
+                PitchMath.ToPitchName(semitones), PitchMath.SemitonesToHz(semitones));
+        }
+
+        var seconds = segment.Length * 60.0 / Math.Max(1e-6, Bpm);
+        var length = LanguageService.TranslateFormat("{0:0.00} 拍 · {1:0.00} s", segment.Length, seconds);
+
+        return
+        [
+            (LanguageService.Translate("平均真实音高"), realPitch),
+            (LanguageService.Translate("预期音高"), expected),
+            (LanguageService.Translate("长度"), length),
+            (LanguageService.Translate("音对应的字"), segment.Lyric),
+            (LanguageService.Translate("实测共振峰位置"), formants),
+        ];
+    }
+
+    private void ShowNoteInfo(VoiceSegment segment, Point anchor)
+    {
+        _infoSegment = segment;
+        _infoAnchor = anchor;
+    }
+
+    private void ClearNoteInfo()
+    {
+        if (_infoSegment is null)
+            return;
+        _infoSegment = null;
+        InvalidateVisual();
+    }
+
     // ------------------------------------------------------------------
     // Mouse interaction
     // ------------------------------------------------------------------
@@ -1373,6 +1530,8 @@ public sealed class PianoRollView : FrameworkElement
 
         if (e.ChangedButton != MouseButton.Middle)
             return;
+
+        ClearNoteInfo();
 
         var layout = Layout();
         if (layout is null)
@@ -1480,6 +1639,7 @@ public sealed class PianoRollView : FrameworkElement
             return;
         }
 
+        ClearNoteInfo();
         Focus();
 
         var layout = Layout();
@@ -2125,6 +2285,23 @@ public sealed class PianoRollView : FrameworkElement
         var rawBeat = Math.Max(1, layout.BeatAt(position.X));
         var semitone = Math.Clamp(layout.SemitoneAt(position.Y), layout.Low, layout.High);
 
+        // An existing note wins over the add-note action: right-clicking it opens its measured info card.
+        if (Mode == PianoRollMode.Notes)
+        {
+            var hit = HitNote(layout, position);
+            if (hit >= 0)
+            {
+                SetSingleNoteSelection(hit);
+                ShowNoteInfo(Lyric!.Segments[hit], position);
+                Focus();
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        ClearNoteInfo();
+
         if (Mode == PianoRollMode.Notes)
         {
             NoteAddRequested?.Invoke(this, new NoteAddEventArgs(Snap(rawBeat), semitone));
@@ -2351,6 +2528,13 @@ public sealed class PianoRollView : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+
+        if (e.Key == Key.Escape && _infoSegment is not null)
+        {
+            ClearNoteInfo();
+            e.Handled = true;
+            return;
+        }
 
         if (e.Key == Key.A && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {

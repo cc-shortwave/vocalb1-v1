@@ -161,6 +161,9 @@ public enum NodeKind
 
     /// <summary>External Python script: five scalar inputs in, one scalar out, evaluated inside a sandbox.</summary>
     Script,
+
+    /// <summary>Pitch output: packs the sung pitch written by the graph into the output node.</summary>
+    PitchOutput,
 }
 
 /// <summary>
@@ -176,6 +179,7 @@ public enum SocketType
     FormantGain,
     FormantBandwidth,
     Breath,
+    Pitch,
 }
 
 /// <summary>One socket of a node definition: its display name, unwired default value and data type.</summary>
@@ -325,12 +329,17 @@ public static class NodeCatalog
             ],
             [new NodeSocket("气声参数", Type: SocketType.Breath)]));
 
+        Add(new NodeDefinition(NodeKind.PitchOutput, "音高输出", CategoryOutput, "#8C5A34",
+            [new NodeSocket("音高")],
+            [new NodeSocket("音高", Type: SocketType.Pitch)]));
+
         Add(new NodeDefinition(NodeKind.ParameterOutput, "参数输出", CategoryOutput, "#3F7A50",
             [
                 new NodeSocket("共振峰位置", Type: SocketType.FormantPosition),
                 new NodeSocket("共振峰增益", Type: SocketType.FormantGain),
                 new NodeSocket("共振峰带宽", Type: SocketType.FormantBandwidth),
                 new NodeSocket("气声参数", Type: SocketType.Breath),
+                new NodeSocket("音高", Type: SocketType.Pitch),
             ], []));
 
         Add(new NodeDefinition(NodeKind.Add, "加法 +", CategoryMath, "#4E5C6E",
@@ -374,6 +383,7 @@ public static class NodeCatalog
         NodeKind.FormantPosition, NodeKind.FormantGain, NodeKind.FormantBandwidth,
         NodeKind.BreathParameters,
         NodeKind.Script,
+        NodeKind.PitchOutput,
         NodeKind.ParameterOutput,
     ];
 
@@ -696,6 +706,7 @@ public sealed class ParameterNodeGraph
     public const int GainSocket = 1;
     public const int BandwidthSocket = 2;
     public const int BreathSocket = 3;
+    public const int PitchSocket = 4;
 
     /// <summary>Breath keys packed by the breath summary node, in socket order.</summary>
     public static readonly string[] BreathKeys = ["breathyThr", "apScale", "apMax", "breathGain"];
@@ -707,6 +718,7 @@ public sealed class ParameterNodeGraph
         GainSocket => NodeKind.FormantGain,
         BandwidthSocket => NodeKind.FormantBandwidth,
         BreathSocket => NodeKind.BreathParameters,
+        PitchSocket => NodeKind.PitchOutput,
         _ => NodeKind.ParameterOutput,
     };
 
@@ -820,6 +832,12 @@ public sealed class ParameterNodeGraph
         for (var i = 0; i < 7; i++)
             graph.Connect(gainMap.Id, 0, gain.Id, i);
 
+        // Pitch outlet: the PIT curve itself is the sung pitch, so feeding the raw semitone value back
+        // in keeps this wire neutral (offset 0). Rerouting the input bends the rendered pitch.
+        var pitchOut = graph.Add(NodeKind.PitchOutput, 0, 1180);
+        graph.Connect(pitch.Id, 0, pitchOut.Id, 0);
+        graph.Connect(pitchOut.Id, 0, output.Id, PitchSocket);
+
         // Breath group: the measured breath factor drives all four keys through the breath manager.
         var breathOutputs = new[] { "threshold", "apScale", "apMax", "gain" };
         for (var i = 0; i < breathOutputs.Length; i++)
@@ -836,6 +854,25 @@ public sealed class ParameterNodeGraph
         graph.Connect(breath.Id, 0, output.Id, BreathSocket);
 
         return graph;
+    }
+
+    /// <summary>
+    /// Gives graphs saved before the pitch outlet existed one: the first PIT line node is wired through a
+    /// new pitch output into the output node's pitch socket. The resulting offset is zero, so these
+    /// projects keep sounding exactly the same while the pitch path becomes visible in the editor.
+    /// </summary>
+    public void MigratePitchOutput()
+    {
+        if (OutputNode() is not { } output || LinkInto(output.Id, PitchSocket) is not null)
+            return;
+
+        var pitch = Nodes.FirstOrDefault(n => n.Kind == NodeKind.PitchLine);
+        if (pitch is null)
+            return;
+
+        var node = Add(NodeKind.PitchOutput, pitch.X, pitch.Y + 240);
+        Connect(pitch.Id, 0, node.Id, 0);
+        Connect(node.Id, 0, output.Id, PitchSocket);
     }
 
     /// <summary>Adds one field-decompose node fed by the voicebank bundle and wires it into a summary input.</summary>

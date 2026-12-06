@@ -308,6 +308,9 @@ public static class ProjectJson
         // Older graphs used one output node per parameter key; fold them into the four summary sockets.
         graph.MigrateLegacyOutputs();
 
+        // Graphs saved before the pitch outlet existed get one wired to the PIT line (a zero offset).
+        graph.MigratePitchOutput();
+
         for (var i = graph.Links.Count - 1; i >= 0; i--)
         {
             var link = graph.Links[i];

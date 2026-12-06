@@ -42,6 +42,12 @@ public sealed class AppServices : IAsyncDisposable
             new MciPlayback());
     }
 
+    /// <summary>
+    /// Creates an additional engine instance backed by its own Python process, so several singers can be
+    /// rendered in parallel. The caller owns the instance and must dispose it.
+    /// </summary>
+    public IRenderEngine CreateRenderEngine() => new PythonEngineClient(Options);
+
     public async ValueTask DisposeAsync()
     {
         if (Playback is IDisposable disposable)

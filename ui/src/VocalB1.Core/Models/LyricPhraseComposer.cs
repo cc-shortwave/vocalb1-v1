@@ -1,18 +1,20 @@
 namespace VocalB1.Core.Models;
 
 /// <summary>
-/// Applies word/unit objects onto a track: object-level diff, segment creation, rest conversion and
-/// synchronization with segments edited outside the lyric bar.
+/// Applies word/unit objects onto a track by position: units take the existing notes in beat order,
+/// extra units are appended after the last note, and surplus notes are dropped from the tail. Also
+/// handles rest conversion and synchronization with segments edited outside the lyric bar.
 /// </summary>
 public static class LyricPhraseComposer
 {
-    /// <summary>Outcome of a text commit (word counts, not unit counts).</summary>
+    /// <summary>Outcome of a text commit, counted per pronunciation unit.</summary>
     public sealed record ApplyResult(int Reused, int Added, int Removed);
 
     /// <summary>
-    /// Diffs <paramref name="template"/> against <paramref name="phrase"/> by identity (text + audio + rest),
-    /// reuses matched words with their existing melody, removes dropped words (and their segments),
-    /// and appends new words one default unit length each.
+    /// Applies a parsed lyric onto a track. Lyric units map onto the existing notes in beat order:
+    /// with an equal count every note stays exactly as it is (only the text and sample change), extra
+    /// units are appended after the last note with the default unit length and pitch, and notes beyond
+    /// the last unit are removed from the tail. Appended units never depend on the old layout.
     /// </summary>
     public static ApplyResult Apply(
         LyricPhrase phrase,
@@ -26,57 +28,76 @@ public static class LyricPhraseComposer
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(track);
 
-        var oldWords = phrase.Words.ToList();
-        var newWords = template.ToList();
-        var pairs = MatchInOrder(
-            oldWords.Select(w => w.IdentityKey).ToList(),
-            newWords.Select(w => w.IdentityKey).ToList());
+        var slots = track.Segments.OrderBy(s => s.BeatStart).ToList();
+        // Appended units continue after the last existing note; the old layout decides nothing else.
+        var cursor = slots.Count > 0 ? slots.Max(s => s.BeatEnd) : 1.0;
 
-        var result = new List<LyricWord>();
+        var rebuilt = new List<LyricWord>(template.Count);
         var reused = 0;
         var added = 0;
         var removed = 0;
-        var oldCursor = 0;
-        var newCursor = 0;
+        var index = 0;
 
-        foreach (var (oldIndex, newIndex) in pairs)
+        foreach (var templateWord in template)
         {
-            for (var i = oldCursor; i < oldIndex; i++)
+            var word = new LyricWord { Surface = templateWord.Surface };
+
+            foreach (var source in templateWord.Units)
             {
-                RemoveWordSegments(oldWords[i], track);
-                removed++;
+                LyricUnit unit;
+                if (index < slots.Count)
+                {
+                    var slot = slots[index];
+                    unit = CopyUnit(source, slot.BeatStart, Math.Max(0.01, slot.BeatEnd - slot.BeatStart));
+
+                    if (unit.IsRest)
+                    {
+                        // A rest keeps the slot's beat span: the note there is muted.
+                        RemoveSegment(slot, track);
+                        removed++;
+                    }
+                    else
+                    {
+                        unit.SegmentId = slot.Id;
+                        // Per-note overrides belong to the note, not to the syllable: keep them.
+                        unit.Vowel = slot.Vowel;
+                        unit.FormantHz = slot.FormantHz?.ToArray();
+                        unit.FormantBandwidthHz = slot.FormantBandwidthHz?.ToArray();
+                        unit.FormantGainDb = slot.FormantGainDb?.ToArray();
+                        unit.PreferAbsoluteAudio = slot.PreferAbsoluteAudio;
+                        ApplyLyricOnly(slot, unit);
+                        reused++;
+                    }
+                }
+                else
+                {
+                    unit = CopyUnit(source, cursor, defaultUnitBeats);
+                    if (!unit.IsRest)
+                    {
+                        AddSegmentForUnit(track, unit, cursor, defaultUnitBeats,
+                            defaultTransitionFrames, defaultPitch);
+                        added++;
+                    }
+
+                    cursor += defaultUnitBeats;
+                }
+
+                word.Units.Add(unit);
+                index++;
             }
 
-            for (var i = newCursor; i < newIndex; i++)
-            {
-                result.Add(CreateWord(newWords[i], track, NextStart(result, defaultUnitBeats),
-                    defaultUnitBeats, defaultTransitionFrames, defaultPitch));
-                added++;
-            }
-
-            result.Add(oldWords[oldIndex]);
-            reused++;
-            oldCursor = oldIndex + 1;
-            newCursor = newIndex + 1;
+            rebuilt.Add(word);
         }
 
-        for (var i = oldCursor; i < oldWords.Count; i++)
+        for (; index < slots.Count; index++)
         {
-            RemoveWordSegments(oldWords[i], track);
+            RemoveSegment(slots[index], track);
             removed++;
         }
 
-        for (var i = newCursor; i < newWords.Count; i++)
-        {
-            result.Add(CreateWord(newWords[i], track, NextStart(result, defaultUnitBeats),
-                defaultUnitBeats, defaultTransitionFrames, defaultPitch));
-            added++;
-        }
-
         phrase.Words.Clear();
-        phrase.Words.AddRange(result);
+        phrase.Words.AddRange(rebuilt);
         track.Segments.Sort((a, b) => a.BeatStart.CompareTo(b.BeatStart));
-
         return new ApplyResult(reused, added, removed);
     }
 
@@ -229,64 +250,78 @@ public static class LyricPhraseComposer
         return changes;
     }
 
-    private static double NextStart(List<LyricWord> result, double defaultUnitBeats)
+    /// <summary>Copies a template unit onto the given beat slot; the slot geometry always wins.</summary>
+    private static LyricUnit CopyUnit(LyricUnit source, double beatStart, double length) => new()
     {
-        if (result.Count > 0)
-            return result[^1].BeatEnd;
-        return 1.0;
-    }
+        Text = source.Text,
+        Audio = source.Audio,
+        Display = source.Display,
+        SrcPitch = source.SrcPitch,
+        KeepUnvoicedHead = source.KeepUnvoicedHead,
+        IsRest = source.IsRest,
+        BeatStart = beatStart,
+        Length = length,
+        Vowel = source.Vowel,
+        FormantHz = source.FormantHz?.ToArray(),
+        FormantBandwidthHz = source.FormantBandwidthHz?.ToArray(),
+        FormantGainDb = source.FormantGainDb?.ToArray(),
+        Phoneme = source.Phoneme,
+        PreferAbsoluteAudio = source.PreferAbsoluteAudio,
+    };
 
-    private static LyricWord CreateWord(
-        LyricWord template,
+    /// <summary>Creates a new segment for a voiced unit and binds it back onto the unit.</summary>
+    private static void AddSegmentForUnit(
         LyricDocument track,
-        double startBeat,
-        double unitBeats,
+        LyricUnit unit,
+        double start,
+        double length,
         double transitionFrames,
         string defaultPitch)
     {
-        var word = new LyricWord { Surface = template.Surface };
-        // Notes may never overlap: the word slides past any segment that already occupies its beat range.
-        var cursor = SegmentLayout.FindFreeStart(track, startBeat, template.Units.Count * unitBeats);
-
-        foreach (var templateUnit in template.Units)
+        var segment = new VoiceSegment
         {
-            var unit = new LyricUnit
-            {
-                Text = templateUnit.Text,
-                Audio = templateUnit.Audio,
-                Display = templateUnit.Display,
-                SrcPitch = templateUnit.SrcPitch,
-                KeepUnvoicedHead = templateUnit.KeepUnvoicedHead,
-                IsRest = templateUnit.IsRest,
-                BeatStart = cursor,
-                Length = unitBeats,
-            };
+            Audio = unit.Audio,
+            SrcPitch = unit.SrcPitch,
+            DstPitch = defaultPitch,
+            BeatStart = start,
+            BeatEnd = start + length,
+            Transition = track.Segments.Any(s => s.BeatEnd <= start + 1e-9)
+                ? transitionFrames
+                : 0,
+            KeepUnvoicedHead = unit.KeepUnvoicedHead,
+            LyricOverride = unit.Text,
+            Phoneme = unit.Phoneme,
+            Vowel = unit.Vowel,
+            FormantHz = unit.FormantHz?.ToArray(),
+            FormantBandwidthHz = unit.FormantBandwidthHz?.ToArray(),
+            FormantGainDb = unit.FormantGainDb?.ToArray(),
+            PreferAbsoluteAudio = unit.PreferAbsoluteAudio,
+        };
+        track.Segments.Add(segment);
+        track.AddPitchAnchor(segment);
+        unit.SegmentId = segment.Id;
+        unit.BeatStart = start;
+        unit.Length = length;
+    }
 
-            if (!unit.IsRest)
-            {
-                var segment = new VoiceSegment
-                {
-                    Audio = unit.Audio,
-                    SrcPitch = unit.SrcPitch,
-                    DstPitch = defaultPitch,
-                    BeatStart = cursor,
-                    BeatEnd = cursor + unitBeats,
-                    Transition = track.Segments.Any(s => s.BeatEnd <= cursor + 1e-9)
-                        ? transitionFrames
-                        : 0,
-                    KeepUnvoicedHead = unit.KeepUnvoicedHead,
-                    LyricOverride = unit.Text,
-                };
-                track.Segments.Add(segment);
-                track.AddPitchAnchor(segment);
-                unit.SegmentId = segment.Id;
-            }
+    /// <summary>
+    /// Swaps only the syllable of an existing note (sample, source pitch and lyric text). Timing, pitch,
+    /// pitch curve and the per-note formant/vowel overrides are left exactly as they were.
+    /// </summary>
+    private static void ApplyLyricOnly(VoiceSegment segment, LyricUnit unit)
+    {
+        segment.Audio = unit.Audio;
+        segment.SrcPitch = unit.SrcPitch;
+        segment.KeepUnvoicedHead = unit.KeepUnvoicedHead;
+        segment.LyricOverride = unit.Text;
+        segment.Phoneme = unit.Phoneme;
+    }
 
-            word.Units.Add(unit);
-            cursor += unitBeats;
-        }
-
-        return word;
+    private static void RemoveSegment(VoiceSegment segment, LyricDocument track)
+    {
+        track.PitchRaster?.ClearRange(segment.BeatStart, segment.BeatEnd);
+        track.Segments.RemoveAll(s => s.Id == segment.Id);
+        track.PitchLine.RemoveAll(p => p.SegmentId == segment.Id);
     }
 
     private static void RemoveSegment(LyricUnit unit, LyricDocument track)
@@ -296,10 +331,8 @@ public static class LyricPhraseComposer
 
         var segment = track.Segments.FirstOrDefault(s => s.Id == id);
         if (segment is not null)
-            track.PitchRaster?.ClearRange(segment.BeatStart, segment.BeatEnd);
+            RemoveSegment(segment, track);
 
-        track.Segments.RemoveAll(s => s.Id == id);
-        track.PitchLine.RemoveAll(p => p.SegmentId == id);
         unit.SegmentId = null;
     }
 
@@ -337,32 +370,5 @@ public static class LyricPhraseComposer
                     point.Beat += delta;
             }
         }
-    }
-
-    /// <summary>
-    /// Pairs old and new words in document order, each old word with the earliest still-unused new word
-    /// of the same identity. Duplicated syllables therefore keep their first in-place melody instead of
-    /// jumping to a later occurrence.
-    /// </summary>
-    private static List<(int OldIndex, int NewIndex)> MatchInOrder(
-        IReadOnlyList<string> oldKeys,
-        IReadOnlyList<string> newKeys)
-    {
-        var pairs = new List<(int, int)>();
-        var newCursor = 0;
-        for (var oldIndex = 0; oldIndex < oldKeys.Count; oldIndex++)
-        {
-            for (var newIndex = newCursor; newIndex < newKeys.Count; newIndex++)
-            {
-                if (!string.Equals(oldKeys[oldIndex], newKeys[newIndex], StringComparison.Ordinal))
-                    continue;
-
-                pairs.Add((oldIndex, newIndex));
-                newCursor = newIndex + 1;
-                break;
-            }
-        }
-
-        return pairs;
     }
 }
