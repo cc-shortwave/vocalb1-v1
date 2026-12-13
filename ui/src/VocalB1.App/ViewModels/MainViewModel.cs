@@ -426,22 +426,58 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     public string DialogCancelText
     {
         get => _dialogCancelText;
-        private set => SetProperty(ref _dialogCancelText, value);
+        private set
+        {
+            if (SetProperty(ref _dialogCancelText, value))
+                OnPropertyChanged(nameof(HasDialogCancel));
+        }
     }
+
+    /// <summary>False for single-button notices, which hide the cancel button.</summary>
+    public bool HasDialogCancel => !string.IsNullOrEmpty(_dialogCancelText);
 
     public ICommand DialogConfirmCommand { get; }
 
     public ICommand DialogCancelCommand { get; }
 
     /// <summary>Shows a question inside the main window and completes with the chosen answer.</summary>
-    public Task<bool> AskAsync(string message, string confirmText, string cancelText)
+    public Task<bool> AskAsync(string message, string confirmText, string? cancelText)
     {
         DialogMessage = message;
         DialogConfirmText = confirmText;
-        DialogCancelText = cancelText;
+        DialogCancelText = cancelText ?? string.Empty;
         _dialogTcs = new TaskCompletionSource<bool>();
         IsDialogOpen = true;
         return _dialogTcs.Task;
+    }
+
+    /// <summary>Shows a single-button notice inside the main window and returns once dismissed.</summary>
+    private void Notify(string message) =>
+        RunBlockingDialog(message, LanguageService.Translate("确定"), null);
+
+    /// <summary>Shows an in-window confirmation and blocks the caller until it is answered.</summary>
+    private bool Ask(string message, string confirmText, string cancelText) =>
+        RunBlockingDialog(message, confirmText, cancelText);
+
+    /// <summary>
+    /// Runs the in-window dialog with a nested message loop so existing synchronous call sites keep
+    /// working. Calls from worker threads are marshalled onto the UI thread first.
+    /// </summary>
+    private bool RunBlockingDialog(string message, string confirmText, string? cancelText)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            return dispatcher.Invoke(() => RunBlockingDialog(message, confirmText, cancelText));
+
+        var task = AskAsync(message, confirmText, cancelText);
+        if (!task.IsCompleted)
+        {
+            var frame = new DispatcherFrame();
+            task.ContinueWith(_ => frame.Continue = false, CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+            Dispatcher.PushFrame(frame);
+        }
+        return task.Result;
     }
 
     private void CloseDialog(bool result)
@@ -452,18 +488,27 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         tcs?.TrySetResult(result);
     }
 
-    /// <summary>Queues one toast; it disappears on its own, so nothing has to be dismissed.</summary>
+    /// <summary>Queues one toast; it stays for five seconds, then animates upwards and is removed.</summary>
     private void ShowToast(string kind, string message)
     {
         var toast = new ToastEntry(kind, message);
         Toasts.Add(toast);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        timer.Tick += (_, _) =>
+        var hold = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        hold.Tick += (_, _) =>
         {
-            timer.Stop();
-            Toasts.Remove(toast);
+            hold.Stop();
+            toast.IsLeaving = true;
+
+            // Give the exit storyboard time to play before the card leaves the list.
+            var exit = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            exit.Tick += (_, _) =>
+            {
+                exit.Stop();
+                Toasts.Remove(toast);
+            };
+            exit.Start();
         };
-        timer.Start();
+        hold.Start();
     }
 
     /// <summary>Caption of the combined play/stop button; the same button toggles both states.</summary>
@@ -1337,9 +1382,7 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     {
         if (!CanEdit)
         {
-            MessageBox.Show(LanguageService.Translate("旧版 v2 工程为只读，不能保存。请新建工程。"),
-                LanguageService.Translate("只读工程"),
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            Notify(LanguageService.Translate("旧版 v2 工程为只读，不能保存。请新建工程。"));
             return;
         }
 
@@ -1389,10 +1432,10 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         if (string.Equals(current, _savedSnapshot, StringComparison.Ordinal))
             return true;
 
-        return MessageBox.Show(
+        return Ask(
             LanguageService.TranslateFormat("工程有未保存的修改，仍要{0}吗？", LanguageService.Translate(action)),
-            LanguageService.Translate("未保存的修改"),
-            MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+            LanguageService.Translate("确定"),
+            LanguageService.Translate("取消"));
     }
 
     public void OpenProjectFromPath(string path)
@@ -1764,10 +1807,8 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         var users = _project.LyricUsers(row.Id);
         if (users > 0)
         {
-            MessageBox.Show(
-                LanguageService.TranslateFormat("歌词「{0}」仍被 {1} 个歌手引用。请先解除绑定。", row.Name, users),
-                LanguageService.Translate("无法删除"),
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            Notify(LanguageService.TranslateFormat(
+                "歌词「{0}」仍被 {1} 个歌手引用。请先解除绑定。", row.Name, users));
             return;
         }
         PushUndo();
@@ -2074,10 +2115,8 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         var users = _project.ParameterSetUsers(row.Id);
         if (users > 0)
         {
-            MessageBox.Show(
-                LanguageService.TranslateFormat("参数「{0}」仍被 {1} 个歌手引用。请先解除绑定。", row.Name, users),
-                LanguageService.Translate("无法删除"),
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            Notify(LanguageService.TranslateFormat(
+                "参数「{0}」仍被 {1} 个歌手引用。请先解除绑定。", row.Name, users));
             return;
         }
         PushUndo();
@@ -2391,10 +2430,10 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             AddLog("info", "没有需要清理的孤立数据块。");
             return;
         }
-        if (MessageBox.Show(
+        if (!Ask(
                 LanguageService.TranslateFormat("将清理 {0} 个孤立数据块：\n{1}", orphans.Count, string.Join("\n", orphans)),
-                LanguageService.Translate("清理孤立数据块"),
-                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                LanguageService.Translate("确定"),
+                LanguageService.Translate("取消")))
             return;
         PushUndo();
         var count = _project.PurgeOrphans();
@@ -2893,10 +2932,10 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             return;
         }
 
-        if (MessageBox.Show(
+        if (!Ask(
                 LanguageService.TranslateFormat("确定要删除默认渲染结果文件夹里的全部文件吗？\n{0}", folder),
-                LanguageService.Translate("清除默认渲染结果文件夹"),
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                LanguageService.Translate("确定"),
+                LanguageService.Translate("取消")))
             return;
 
         try
@@ -3442,7 +3481,7 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             ?? new StageException(nameof(MainViewModel), "command", ex.Message, ex);
         AddLog("error", error.Message);
         SetStatus("出错：{0} @ {1}", error.ClassName, error.Stage);
-        MessageBox.Show(error.Message, LanguageService.Translate("VocalB1 错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+        Notify(error.Message);
     }
 
     /// <summary>Sandbox callback: the script has been sealed, ask whether the original file should go too.</summary>
@@ -3469,12 +3508,7 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             LanguageService.Translate("是否直接删除原始脚本文件？"),
         });
 
-        var title = LanguageService.Translate("外部脚本越权");
-        var owner = Application.Current?.MainWindow;
-        var answer = owner is null
-            ? MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning)
-            : MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (answer != MessageBoxResult.Yes)
+        if (!Ask(message, LanguageService.Translate("确定"), LanguageService.Translate("取消")))
             return;
 
         try
@@ -3489,9 +3523,7 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                LanguageService.Translate("删除失败") + "：" + ex.Message,
-                title, MessageBoxButton.OK, MessageBoxImage.Error);
+            Notify(LanguageService.Translate("删除失败") + "：" + ex.Message);
         }
     }
 

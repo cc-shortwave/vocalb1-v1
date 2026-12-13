@@ -278,7 +278,8 @@
                           Background="{DynamicResource BorderBrush}" />
 
             <!-- Center editors -->
-            <TabControl Grid.Column="2" Margin="6">
+            <TabControl x:Name="MainTabs" Grid.Column="2" Margin="6"
+                        PreviewMouseLeftButtonDown="OnMainTabsPreviewMouseLeftButtonDown">
                 <!-- Lyric editor -->
                 <TabItem Header="歌词">
                     <Grid Margin="4">
@@ -1143,16 +1144,72 @@
                       VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,60,0,0">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
+                    <!-- Entrance matches the question dialog: a hairline unfolds to both sides, then
+                         the text slides in from the right. -->
                     <Border x:Name="Toast" Margin="0,0,0,6" Padding="14,8" CornerRadius="6"
                             BorderThickness="1" BorderBrush="{DynamicResource WarnBrush}"
-                            Background="{DynamicResource PanelBrush}">
+                            Background="{DynamicResource PanelBrush}" Opacity="0"
+                            RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ToastScale" ScaleX="0.04" />
+                                <TranslateTransform x:Name="ToastShift" Y="0" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
                         <TextBlock x:Name="ToastText" Text="{Binding Message}" TextWrapping="Wrap"
-                                   MaxWidth="520" Foreground="{DynamicResource WarnBrush}" />
+                                   MaxWidth="520" Foreground="{DynamicResource WarnBrush}">
+                            <TextBlock.RenderTransform>
+                                <TranslateTransform x:Name="ToastTextShift" X="24" />
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
                     </Border>
                     <DataTemplate.Triggers>
+                        <EventTrigger RoutedEvent="Loaded">
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="ToastScale"
+                                                     Storyboard.TargetProperty="ScaleX"
+                                                     From="0.04" To="1" Duration="0:0:0.16">
+                                        <DoubleAnimation.EasingFunction>
+                                            <CubicEase EasingMode="EaseInOut" />
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetName="Toast"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0" To="1" Duration="0:0:0.12" />
+                                    <DoubleAnimation Storyboard.TargetName="ToastTextShift"
+                                                     Storyboard.TargetProperty="X"
+                                                     From="24" To="0" Duration="0:0:0.18"
+                                                     BeginTime="0:0:0.05">
+                                        <DoubleAnimation.EasingFunction>
+                                            <CubicEase EasingMode="EaseOut" />
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </EventTrigger>
                         <DataTrigger Binding="{Binding IsError}" Value="True">
                             <Setter TargetName="Toast" Property="BorderBrush" Value="{DynamicResource ErrorBrush}" />
                             <Setter TargetName="ToastText" Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                        </DataTrigger>
+                        <!-- Leaving: the card drifts upwards while fading, then the entry is removed. -->
+                        <DataTrigger Binding="{Binding IsLeaving}" Value="True">
+                            <DataTrigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Toast"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0" Duration="0:0:0.2" />
+                                        <DoubleAnimation Storyboard.TargetName="ToastShift"
+                                                         Storyboard.TargetProperty="Y"
+                                                         To="-24" Duration="0:0:0.2">
+                                            <DoubleAnimation.EasingFunction>
+                                                <CubicEase EasingMode="EaseIn" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </DataTrigger.EnterActions>
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>
@@ -1161,22 +1218,45 @@
 
         <!-- In-window question dialog: keeps every popup inside the main window, no extra windows. -->
         <Grid Grid.RowSpan="3" Background="#99000000"
+              IsVisibleChanged="OnDialogOverlayIsVisibleChanged"
               Visibility="{Binding IsDialogOpen, Converter={StaticResource BoolToVis}}">
-            <Border Width="460" Padding="24,20" CornerRadius="10"
+            <!-- Opening beat: the panel starts as a hairline and expands to both sides (animation in code-behind) -->
+            <!-- Base values match the collapsed state: the hold phase before the animation starts
+                 must not flash a full-width panel (animations ignore From until BeginTime). -->
+            <Border x:Name="DialogPanel" Width="2" Padding="24,20" CornerRadius="10"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    ClipToBounds="True"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
-                <StackPanel>
+                <Grid>
+                <!-- The hairline drifts left while it fades, so the collapsed state reads as "old window". -->
+                <Border x:Name="DialogHairline" Width="3" Height="72"
+                        Background="{DynamicResource AccentBrush}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="1">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="DialogHairlineShift" X="0" />
+                    </Border.RenderTransform>
+                </Border>
+
+                <!-- New content slides in from the right as the panel opens. A fixed width keeps
+                     the text from re-flowing while the panel is still narrow; the panel clips it. -->
+                <StackPanel x:Name="DialogContent" Width="410" Opacity="0">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="DialogContentShift" X="56" />
+                    </StackPanel.RenderTransform>
+
                     <TextBlock Text="{Binding DialogMessage}" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
                         <Button Content="{Binding DialogCancelText}" Style="{StaticResource TextButton}"
-                                MinWidth="80" Command="{Binding DialogCancelCommand}" />
+                                MinWidth="80" Command="{Binding DialogCancelCommand}"
+                                Visibility="{Binding HasDialogCancel, Converter={StaticResource BoolToVis}}" />
                         <Button Content="{Binding DialogConfirmText}" Style="{StaticResource TextButton}"
                                 MinWidth="80" Margin="8,0,0,0" Command="{Binding DialogConfirmCommand}"
                                 Background="{DynamicResource AccentSoftBrush}"
                                 BorderBrush="{DynamicResource AccentBrush}" />
                     </StackPanel>
                 </StackPanel>
+                </Grid>
             </Border>
         </Grid>
     </Grid>
