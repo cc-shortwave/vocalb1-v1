@@ -30,13 +30,15 @@ pure signal processing that runs on a 2-core / 2 GB machine.
 - **Per-synthesis-frame evaluation** — time, beat, pitch and vowel feed the graph; formant targets
   are applied to the spectral envelope every frame; cycles and unknown functions raise a structured
   `StageException` naming the node
-- **Per-note control** — pitch, beat position, breath level, formant position, decay curve
+- **Per-note control** — pitch, beat position, breath level, decay curve; formant position, gain
+  and bandwidth are automated from the node graph
 - **UTAU 単独音 voicebanks** — 142 basic kana
 - **Dual-mode sample resolution** — phoneme names resolved from the voicebank, or one syllable
   overrides it with an absolute audio path
 - **Voicebank decomposition** — the engine measures formants, f0 and aperiodicity for every sample
-  in memory (no sidecar file); the vowel manager drives F1~F7 from the singer's own resonances and the
-  measured f0 calibrates the source pitch
+  in memory and caches the result inside the bank (`.vocalb1-cache/`, safe to delete); the vowel
+  manager drives F1~F7 from the singer's own resonances and the measured f0 calibrates the source
+  pitch
 - **Zero pretraining** — no model weights, no dataset, no GPU
 - **Offline** — nothing leaves your machine
 - **Desktop UI** (C# / WPF) plus a plain command-line entry point
