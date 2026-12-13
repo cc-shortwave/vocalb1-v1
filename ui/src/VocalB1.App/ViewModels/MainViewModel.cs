@@ -128,7 +128,6 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         NewProjectCommand = new RelayCommand(_ => NewProject());
         OpenProjectCommand = new RelayCommand(_ => OpenProject());
         SaveProjectCommand = new RelayCommand(_ => SaveProject());
-        LoadDemoCommand = new RelayCommand(_ => LoadDemo());
         UndoCommand = new RelayCommand(_ => Undo(), _ => _undoStack.Count > 0 && CanEdit);
         RedoCommand = new RelayCommand(_ => Redo(), _ => _redoStack.Count > 0 && CanEdit);
         DeleteSelectionCommand = new RelayCommand(_ => DeleteSelection(), _ => CanEdit);
@@ -183,6 +182,9 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             _ => SelectedSinger is not null && !IsBusy, ReportError);
         ClearCacheCommand = new RelayCommand(_ => ClearCache(), _ => !IsBusy);
         ClearRenderFolderCommand = new RelayCommand(_ => ClearRenderFolder(), _ => !IsBusy);
+
+        DialogConfirmCommand = new RelayCommand(_ => CloseDialog(true));
+        DialogCancelCommand = new RelayCommand(_ => CloseDialog(false));
 
         _playheadTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -266,7 +268,6 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
     public ICommand NewProjectCommand { get; }
     public ICommand OpenProjectCommand { get; }
     public ICommand SaveProjectCommand { get; }
-    public ICommand LoadDemoCommand { get; }
     public ICommand UndoCommand { get; }
     public ICommand RedoCommand { get; }
     public ICommand DeleteSelectionCommand { get; }
@@ -393,9 +394,80 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         }
     }
 
+    // ------------------------------------------------- in-window toasts and questions (no extra windows)
+
+    /// <summary>Warn / error messages shown as auto-dismissing toasts inside the main window.</summary>
+    public ObservableCollection<ToastEntry> Toasts { get; } = new();
+
+    private bool _isDialogOpen;
+    private string _dialogMessage = string.Empty;
+    private string _dialogConfirmText = string.Empty;
+    private string _dialogCancelText = string.Empty;
+    private TaskCompletionSource<bool>? _dialogTcs;
+
+    public bool IsDialogOpen
+    {
+        get => _isDialogOpen;
+        private set => SetProperty(ref _isDialogOpen, value);
+    }
+
+    public string DialogMessage
+    {
+        get => _dialogMessage;
+        private set => SetProperty(ref _dialogMessage, value);
+    }
+
+    public string DialogConfirmText
+    {
+        get => _dialogConfirmText;
+        private set => SetProperty(ref _dialogConfirmText, value);
+    }
+
+    public string DialogCancelText
+    {
+        get => _dialogCancelText;
+        private set => SetProperty(ref _dialogCancelText, value);
+    }
+
+    public ICommand DialogConfirmCommand { get; }
+
+    public ICommand DialogCancelCommand { get; }
+
+    /// <summary>Shows a question inside the main window and completes with the chosen answer.</summary>
+    public Task<bool> AskAsync(string message, string confirmText, string cancelText)
+    {
+        DialogMessage = message;
+        DialogConfirmText = confirmText;
+        DialogCancelText = cancelText;
+        _dialogTcs = new TaskCompletionSource<bool>();
+        IsDialogOpen = true;
+        return _dialogTcs.Task;
+    }
+
+    private void CloseDialog(bool result)
+    {
+        IsDialogOpen = false;
+        var tcs = _dialogTcs;
+        _dialogTcs = null;
+        tcs?.TrySetResult(result);
+    }
+
+    /// <summary>Queues one toast; it disappears on its own, so nothing has to be dismissed.</summary>
+    private void ShowToast(string kind, string message)
+    {
+        var toast = new ToastEntry(kind, message);
+        Toasts.Add(toast);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Toasts.Remove(toast);
+        };
+        timer.Start();
+    }
+
     /// <summary>Caption of the combined play/stop button; the same button toggles both states.</summary>
     public string TransportLabel => LanguageService.Translate(IsPlaying ? "停止" : "播放");
-
     /// <summary>
     /// True while a voicebank is being decomposed. The window shows a modal overlay with the progress
     /// bar and the sample being measured, so no other command can run in the meantime.
@@ -1339,19 +1411,6 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         }
     }
 
-    private void LoadDemo()
-    {
-        var demo = ProjectFactory.CreateDemo(_services.Options.LibraryRoot);
-        if (demo.Lyrics.Count == 0 || demo.Lyrics[0].Segments.Count == 0)
-        {
-            AddLog("warn", "示例音频缺失，无法加载示例工程。");
-            StatusText = "示例音频缺失";
-            return;
-        }
-        LoadProject(demo, null);
-        AddLog("info", "示例工程已加载。");
-    }
-
     private void LoadProject(ProjectDocument project, string? path)
     {
         _project = project;
@@ -1475,8 +1534,16 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             return false;
 
-        if (!force && VoicebankAnalysisCache.TryGet(root, out _))
+        if (!force && VoicebankAnalysisCache.TryGet(root, out _, out var fromDisk))
+        {
+            if (fromDisk)
+            {
+                var bankName = Path.GetFileName(root.TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                AddLog("info", LanguageService.TranslateFormat("声库「{0}」使用已保存的分解缓存。", bankName));
+            }
             return true;
+        }
 
         var key = VoicebankAnalysisCache.NormalizeRoot(root);
         Task<bool> task;
@@ -1532,10 +1599,19 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
             var analysis = await _services.Engine
                 .AnalyzeVoicebankAsync(root, progress, cancellationToken)
                 .ConfigureAwait(true);
-            VoicebankAnalysisCache.Set(root, analysis);
+            var cacheFolder = VoicebankAnalysisStore.CacheDirectoryFor(root);
+            var saveCache = cacheFolder is not null
+                            && await ConfirmSaveAnalysisCacheAsync(name, cacheFolder).ConfigureAwait(true);
+            var persisted = saveCache && VoicebankAnalysisCache.Set(root, analysis);
 
             AddLog("info", LanguageService.TranslateFormat("声库分解完成：{0} 个音节，{1} 个样本失败。",
                 analysis.Phonemes.Count, analysis.Failed.Count));
+            if (persisted && cacheFolder is not null)
+                AddLog("info", LanguageService.TranslateFormat("声库分解缓存已保存：{0}", cacheFolder));
+            else if (!saveCache)
+                AddLog("info", LanguageService.Translate("未保存声库分解缓存。"));
+            else
+                AddLog("warn", LanguageService.TranslateFormat("声库分解缓存无法写入声库目录：{0}", root));
             foreach (var failed in analysis.Failed.Take(20))
                 AddLog("warn", LanguageService.TranslateFormat("样本分解失败：{0}", failed));
 
@@ -1557,6 +1633,16 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
         {
             EndAnalysisUi();
         }
+    }
+
+    /// <summary>Asks whether the fresh analysis should be cached inside the voicebank folder.</summary>
+    private async Task<bool> ConfirmSaveAnalysisCacheAsync(string bankName, string cacheFolder)
+    {
+        var message = LanguageService.TranslateFormat(
+            "声库「{0}」分解完成，是否把分解结果保存到声库目录？{1} 保存后下次分解可直接复用。",
+            bankName, cacheFolder);
+        return await AskAsync(message, LanguageService.Translate("保存"), LanguageService.Translate("取消"))
+            .ConfigureAwait(true);
     }
 
     /// <summary>Opens the modal analysis overlay; nested/overlapping analyses keep it open until the last one ends.</summary>
@@ -3338,9 +3424,12 @@ public sealed class MainViewModel : ObservableObject, INodeGraphHost
 
     private void AddLog(string kind, string message)
     {
-        Logs.Insert(0, new LogEntry(DateTime.Now, kind, LanguageService.Translate(message)));
+        var text = LanguageService.Translate(message);
+        Logs.Insert(0, new LogEntry(DateTime.Now, kind, text));
         while (Logs.Count > MaxLogEntries)
             Logs.RemoveAt(Logs.Count - 1);
+        if (kind is "warn" or "error")
+            ShowToast(kind, text);
     }
 
     /// <summary>

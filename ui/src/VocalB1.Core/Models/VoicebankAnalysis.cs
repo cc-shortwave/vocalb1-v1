@@ -23,8 +23,9 @@ public sealed class PhonemeMeasurement
 }
 
 /// <summary>
-/// Whole-voicebank decomposition returned by the engine. Nothing is persisted: the result lives in
-/// <see cref="VoicebankAnalysisCache"/> for the current process only.
+/// Whole-voicebank decomposition returned by the engine. It lives in <see cref="VoicebankAnalysisCache"/>
+/// for the session and is persisted by <see cref="Serialization.VoicebankAnalysisStore"/> so an unchanged
+/// bank is not decomposed again after a restart.
 /// </summary>
 public sealed class VoicebankAnalysis
 {
@@ -81,8 +82,10 @@ public sealed class VoicebankAnalysis
 }
 
 /// <summary>
-/// Session-scoped cache of voicebank decompositions. Analysis runs in the background when a bank is
-/// bound; rendering only reads this cache, so no external formants file is ever required.
+/// Cache of voicebank decompositions: memory-first for the session, backed by the saved entries of
+/// <see cref="Serialization.VoicebankAnalysisStore"/> so a restart reuses an unchanged bank. Analysis
+/// runs in the background when a bank is bound; rendering only reads this cache, so no external
+/// formants file is ever required.
 /// </summary>
 public static class VoicebankAnalysisCache
 {
@@ -107,12 +110,36 @@ public static class VoicebankAnalysisCache
         }
     }
 
-    public static bool TryGet(string? voicebankRoot, [NotNullWhen(true)] out VoicebankAnalysis? analysis)
+    public static bool TryGet(string? voicebankRoot, [NotNullWhen(true)] out VoicebankAnalysis? analysis) =>
+        TryGet(voicebankRoot, out analysis, out _);
+
+    /// <summary>
+    /// Looks a bank up in memory first, then in the saved decomposition on disk. A bank that changed
+    /// since it was measured fails the fingerprint check and is treated as a miss.
+    /// </summary>
+    /// <param name="fromDisk">True when the miss was resolved by loading the saved decomposition.</param>
+    public static bool TryGet(string? voicebankRoot, [NotNullWhen(true)] out VoicebankAnalysis? analysis,
+        out bool fromDisk)
     {
+        fromDisk = false;
         var key = NormalizeRoot(voicebankRoot);
-        if (key.Length > 0 && Entries.TryGetValue(key, out var found))
+        if (key.Length == 0)
+        {
+            analysis = null;
+            return false;
+        }
+
+        if (Entries.TryGetValue(key, out var found))
         {
             analysis = found;
+            return true;
+        }
+
+        if (Serialization.VoicebankAnalysisStore.TryLoad(key, out var stored))
+        {
+            Entries[key] = stored;
+            analysis = stored;
+            fromDisk = true;
             return true;
         }
 
@@ -120,20 +147,37 @@ public static class VoicebankAnalysisCache
         return false;
     }
 
-    public static void Set(string? voicebankRoot, VoicebankAnalysis analysis)
+    /// <summary>
+    /// Stores the decomposition in memory and saves it next to the bank. Returns false when the bank
+    /// folder is not writable (the decomposition stays usable for this session regardless).
+    /// </summary>
+    public static bool Set(string? voicebankRoot, VoicebankAnalysis analysis)
     {
         var key = NormalizeRoot(voicebankRoot);
-        if (key.Length > 0)
-            Entries[key] = analysis;
+        if (key.Length == 0)
+            return false;
+
+        Entries[key] = analysis;
+        return Serialization.VoicebankAnalysisStore.Save(key, analysis);
     }
 
     public static void Invalidate(string? voicebankRoot)
     {
         var key = NormalizeRoot(voicebankRoot);
-        if (key.Length > 0)
-            Entries.TryRemove(key, out _);
+        if (key.Length == 0)
+            return;
+
+        Entries.TryRemove(key, out _);
+        Serialization.VoicebankAnalysisStore.Delete(key);
     }
 
-    /// <summary>Drops every cached decomposition (the UI's "clear cache" action).</summary>
-    public static void Clear() => Entries.Clear();
+    /// <summary>
+    /// Drops every in-memory decomposition and deletes the saved copies of every bank touched in this
+    /// session (the UI's "clear cache" action).
+    /// </summary>
+    public static void Clear()
+    {
+        Serialization.VoicebankAnalysisStore.Clear();
+        Entries.Clear();
+    }
 }

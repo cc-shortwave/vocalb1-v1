@@ -49,6 +49,7 @@ internal static class Program
         TestTimbreProfile();
         TestProjectFactory();
         TestVoicebankResolver();
+        TestVoicebankAnalysisStore();
         TestMeasuredFormants();
         TestLocalization();
         await TestEngineHandshakeAsync(runRender);
@@ -1897,6 +1898,90 @@ internal static class Program
         Check("声库：PreferAbsoluteAudio 时用绝对路径",
             resolver.Resolve(absolute, "测试歌手", resolveFromVoicebank: true) == wav);
         File.Delete(wav);
+    }
+
+    private static void TestVoicebankAnalysisStore()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "VocalB1SelfTest", "analysis-store");
+        var bank = Path.Combine(baseDir, "bank");
+        var emptyBank = Path.Combine(baseDir, "empty-bank");
+        var cache = Path.Combine(bank, VoicebankAnalysisStore.FolderName);
+        Directory.CreateDirectory(Path.Combine(bank, "sub"));
+        Directory.CreateDirectory(emptyBank);
+        File.WriteAllBytes(Path.Combine(bank, "_あ.wav"), new byte[64]);
+        File.WriteAllBytes(Path.Combine(bank, "sub", "_い.wav"), new byte[32]);
+
+        try
+        {
+            var analysis = new VoicebankAnalysis();
+            analysis.Phonemes["_あ"] = new PhonemeMeasurement
+            {
+                Formants = [800, 1200, 2500, 3400, 4000, 4500, 5000],
+                F0Hz = 261.63,
+                Aperiodicity = 0.2,
+                BreathFactor = 1.1,
+            };
+            analysis.Vowels["a"] = [810, 1210, 2510, 3410, 4010, 4510, 5010];
+            analysis.Breath["a"] = 1.35;
+            analysis.Failed.Add("_ん: 没有足够的浊音帧");
+
+            Check("声库缓存：指纹随样本变化",
+                VoicebankAnalysisStore.Fingerprint(bank).Length == 64
+                && VoicebankAnalysisStore.Fingerprint(emptyBank).Length == 0);
+
+            Check("声库缓存：写入声库目录内",
+                VoicebankAnalysisStore.Save(bank, analysis)
+                && VoicebankAnalysisStore.FilePathFor(bank) is { } saved
+                && File.Exists(saved)
+                && string.Equals(Path.GetDirectoryName(saved), cache, StringComparison.OrdinalIgnoreCase));
+
+            Check("声库缓存：文件名与声库内容哈希绑定",
+                VoicebankAnalysisStore.FilePathFor(bank) is { } current
+                && Path.GetFileNameWithoutExtension(current)
+                    .Equals(VoicebankAnalysisStore.Fingerprint(bank), StringComparison.OrdinalIgnoreCase));
+
+            Check("声库缓存：可从磁盘还原",
+                VoicebankAnalysisStore.TryLoad(bank, out var restored)
+                && restored.Source == "cache"
+                && restored.TryGetMeasurement("あ", out var restoredEntry)
+                && Math.Abs(restoredEntry.Formants[0] - 800) < 1e-9
+                && restored.Breath["a"] == 1.35
+                && restored.Failed.Count == 1);
+
+            VoicebankAnalysisCache.TryGet(bank, out var viaCache, out var fromDisk);
+            Check("声库缓存：内存未命中时回落到磁盘",
+                fromDisk && viaCache is not null && viaCache.Phonemes.ContainsKey("_あ"));
+
+            // Changing a sample changes the fingerprint, so the old entry can never be picked up.
+            File.AppendAllText(Path.Combine(bank, "_あ.wav"), "\0");
+            Check("声库缓存：样本变化后缓存失效",
+                !VoicebankAnalysisStore.TryLoad(bank, out _));
+
+            VoicebankAnalysisStore.Save(bank, analysis);
+            Check("声库缓存：新指纹替换旧条目",
+                Directory.GetFiles(cache, "*.json").Length == 1);
+
+            VoicebankAnalysisStore.Delete(bank);
+            Check("声库缓存：删除后不再命中",
+                !VoicebankAnalysisStore.TryLoad(bank, out _)
+                && Directory.GetFiles(cache, "*.json").Length == 0);
+
+            VoicebankAnalysisStore.Save(bank, analysis);
+            VoicebankAnalysisCache.Clear();
+            Check("声库缓存：清空后没有残留文件",
+                Directory.GetFiles(cache, "*.json").Length == 0);
+
+            // Malformed cache files must never break a lookup.
+            var path = VoicebankAnalysisStore.FilePathFor(bank);
+            File.WriteAllText(path!, "{ not json");
+            Check("声库缓存：损坏文件按未命中处理",
+                !VoicebankAnalysisStore.TryLoad(bank, out _));
+        }
+        finally
+        {
+            VoicebankAnalysisCache.Invalidate(bank);
+            try { Directory.Delete(baseDir, true); } catch (Exception) { /* best effort */ }
+        }
     }
 
     private static void TestMeasuredFormants()

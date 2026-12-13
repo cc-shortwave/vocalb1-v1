@@ -6,7 +6,7 @@
         Title="VocalB1 Studio"
         Icon="Assets/VocalB1.ico"
         Height="900" Width="1480"
-        MinHeight="720" MinWidth="1180"
+        MinHeight="620" MinWidth="1000"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
@@ -15,7 +15,8 @@
         Drop="OnWindowDrop"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         KeyDown="OnWindowPreviewKeyDown"
-        UseLayoutRounding="True">
+        UseLayoutRounding="True"
+        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -35,21 +36,25 @@
         <KeyBinding Key="Delete" Command="{Binding DeleteSelectionCommand}" />
     </Window.InputBindings>
 
-    <Grid>
+    <!-- Two-stage fitting: the canvas tracks the window so panes shrink while buttons keep their
+         design size; only below the compact floor is the whole canvas scaled down, which keeps
+         every control visible without ever squeezing the buttons first. -->
+    <!-- Priority: the whole UI stays visible, and buttons keep their size, so the window may not
+         shrink below the compact floor; the panes absorb size changes in between. -->
+    <Grid x:Name="Canvas">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Top bar -->
-        <Border Grid.Row="0" Height="52" Background="{DynamicResource PanelBrush}"
+        <!-- Top bar: the button strip wraps instead of shrinking, so buttons keep their size -->
+        <Border Grid.Row="0" MinHeight="52" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="14,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -63,31 +68,53 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="新建" Command="{Binding NewProjectCommand}" />
-                    <Button Content="打开" Command="{Binding OpenProjectCommand}" />
-                    <Button Content="保存" Command="{Binding SaveProjectCommand}" />
-                    <Button Content="示例" Command="{Binding LoadDemoCommand}" />
-                    <Button Content="撤销" Command="{Binding UndoCommand}" />
-                    <Button Content="重做" Command="{Binding RedoCommand}" />
-                    <Button Content="{Binding ThemeToggleText}" Command="{Binding ToggleThemeCommand}" />
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
+                           VerticalAlignment="Center">
+                    <Button Content="" ToolTip="新建" Command="{Binding NewProjectCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoNew}" />
+                    <Button Content="" ToolTip="打开" Command="{Binding OpenProjectCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoOpen}" />
+                    <Button Content="" ToolTip="保存" Command="{Binding SaveProjectCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoSave}" />
+                    <Button Content="" ToolTip="撤销" Command="{Binding UndoCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoUndo}" />
+                    <Button Content="" ToolTip="重做" Command="{Binding RedoCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoRedo}" />
+                    <Button Content="" ToolTip="{Binding ThemeToggleText}" Command="{Binding ToggleThemeCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoTheme}" />
                     <ComboBox Width="104" Margin="8,0,0,0" ItemsSource="{Binding Languages}"
                               SelectedItem="{Binding SelectedLanguage}" DisplayMemberPath="Name" />
-                    <Button Content="帮助" Command="{Binding OpenHelpCommand}" />
-                    <Button Content="渲染 (F5)" Margin="12,0,0,0" Style="{StaticResource PrimaryButton}"
+                    <Button Content="" ToolTip="帮助" Command="{Binding OpenHelpCommand}"
+                            controls:IconAssist.Icon="{StaticResource IcoHelp}" />
+                    <Button Content="" ToolTip="{Binding TransportLabel}" Margin="4,0,0,0"
+                            Command="{Binding PlayCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="controls:IconAssist.Icon" Value="{StaticResource IcoPlay}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                        <Setter Property="controls:IconAssist.Icon" Value="{StaticResource IcoStop}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="" ToolTip="渲染 (F5)" Margin="12,0,0,0" Style="{StaticResource PrimaryButton}"
+                            controls:IconAssist.Icon="{StaticResource IcoRender}"
                             Command="{Binding RenderCommand}" />
-                </StackPanel>
+                </WrapPanel>
             </Grid>
         </Border>
 
-        <!-- Main area -->
+        <!-- Main area: the pane ratio matches the 270 / 900 / 300 design, but the panes give up
+             width first when the window narrows while the buttons inside keep their size -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="270" MinWidth="220" />
+                <ColumnDefinition Width="270" MinWidth="270" />
                 <ColumnDefinition Width="5" />
-                <ColumnDefinition Width="*" MinWidth="520" />
+                <ColumnDefinition Width="*" MinWidth="360" />
                 <ColumnDefinition Width="5" />
-                <ColumnDefinition Width="300" MinWidth="240" />
+                <ColumnDefinition Width="300" MinWidth="260" />
             </Grid.ColumnDefinitions>
 
             <!-- Outliner: three data-block libraries -->
@@ -96,9 +123,9 @@
                 <Grid Margin="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" MinHeight="120" />
-                        <RowDefinition Height="*" MinHeight="110" />
-                        <RowDefinition Height="*" MinHeight="120" />
+                        <RowDefinition Height="*" MinHeight="90" />
+                        <RowDefinition Height="*" MinHeight="85" />
+                        <RowDefinition Height="*" MinHeight="90" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -110,13 +137,17 @@
 
                         <Expander Grid.Row="1" Header="歌词库" IsExpanded="True">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
-                                    <Button Content="+" Width="28" Command="{Binding AddLyricCommand}" ToolTip="新建歌词" />
-                                    <Button Content="复制" Command="{Binding DuplicateLyricCommand}" />
-                                    <Button Content="删除" Command="{Binding RemoveLyricCommand}" />
-                                    <Button Content="伪用户" Command="{Binding ToggleLyricFakeCommand}"
+                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                                    <Button Content="" Width="28" Padding="7,5" Command="{Binding AddLyricCommand}" ToolTip="新建歌词"
+                                            controls:IconAssist.Icon="{StaticResource IcoAdd}" />
+                                    <Button Content="" ToolTip="复制" Command="{Binding DuplicateLyricCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoCopy}" />
+                                    <Button Content="" ToolTip="删除" Command="{Binding RemoveLyricCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoDelete}" />
+                                    <Button Content="" Command="{Binding ToggleLyricFakeCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoFake}"
                                             ToolTip="Fake User：0 用户时也不清理" />
-                                </StackPanel>
+                                </WrapPanel>
                                 <Grid>
                                     <ListBox x:Name="LyricList" ItemsSource="{Binding Lyrics}" SelectedItem="{Binding SelectedLyric}">
                                         <ListBox.ItemTemplate>
@@ -146,12 +177,16 @@
 
                         <Expander Grid.Row="2" Header="参数库" IsExpanded="True">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
-                                    <Button Content="+" Width="28" Command="{Binding AddParameterSetCommand}" />
-                                    <Button Content="复制" Command="{Binding DuplicateParameterSetCommand}" />
-                                    <Button Content="删除" Command="{Binding RemoveParameterSetCommand}" />
-                                    <Button Content="伪用户" Command="{Binding ToggleParameterFakeCommand}" />
-                                </StackPanel>
+                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                                    <Button Content="" Width="28" Padding="7,5" Command="{Binding AddParameterSetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoAdd}" />
+                                    <Button Content="" ToolTip="复制" Command="{Binding DuplicateParameterSetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoCopy}" />
+                                    <Button Content="" ToolTip="删除" Command="{Binding RemoveParameterSetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoDelete}" />
+                                    <Button Content="" ToolTip="伪用户" Command="{Binding ToggleParameterFakeCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoFake}" />
+                                </WrapPanel>
                                 <Grid>
                                     <ListBox x:Name="ParameterList" ItemsSource="{Binding ParameterSets}" SelectedItem="{Binding SelectedParameterSet}">
                                         <ListBox.ItemTemplate>
@@ -181,12 +216,16 @@
 
                         <Expander Grid.Row="3" Header="歌手库" IsExpanded="True">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
-                                    <Button Content="+" Width="28" Command="{Binding AddSingerCommand}" />
-                                    <Button Content="复制" Command="{Binding DuplicateSingerCommand}" />
-                                    <Button Content="删除" Command="{Binding RemoveSingerCommand}" />
-                                    <Button Content="伪用户" Command="{Binding ToggleSingerFakeCommand}" />
-                                </StackPanel>
+                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                                    <Button Content="" Width="28" Padding="7,5" Command="{Binding AddSingerCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoAdd}" />
+                                    <Button Content="" ToolTip="复制" Command="{Binding DuplicateSingerCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoCopy}" />
+                                    <Button Content="" ToolTip="删除" Command="{Binding RemoveSingerCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoDelete}" />
+                                    <Button Content="" ToolTip="伪用户" Command="{Binding ToggleSingerFakeCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoFake}" />
+                                </WrapPanel>
                                 <Grid>
                                     <ListBox x:Name="SingerList" ItemsSource="{Binding Singers}" SelectedItem="{Binding SelectedSinger}">
                                         <ListBox.ItemTemplate>
@@ -219,11 +258,14 @@
                         </Expander>
 
                         <StackPanel Grid.Row="4" Margin="0,8,0,0">
-                            <Button Content="清理孤立数据块" Command="{Binding PurgeOrphansCommand}" />
-                            <Button Content="清除缓存" Margin="0,6,0,0" Command="{Binding ClearCacheCommand}"
+                            <Button Content="" ToolTip="清理孤立数据块" Command="{Binding PurgeOrphansCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoPurge}" />
+                            <Button Content="" Margin="0,6,0,0" Command="{Binding ClearCacheCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoClearCache}"
                                     ToolTip="清除声库分解结果与上次渲染结果，下次渲染会重新分解" />
-                            <Button Content="清除默认渲染结果文件夹" Margin="0,6,0,0"
+                            <Button Content="" Margin="0,6,0,0"
                                     Command="{Binding ClearRenderFolderCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoClearFolder}"
                                     ToolTip="删除默认渲染输出目录中的全部文件" />
                             <TextBlock Text="规则：歌词与歌手一对一；参数可被多个歌手共享；0 用户且无伪用户才会被清理。"
                                        FontSize="11" Foreground="{DynamicResource DimBrush}" TextWrapping="Wrap"
@@ -243,12 +285,17 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" MinHeight="200" />
+                            <RowDefinition Height="*" MinHeight="150" />
                             <RowDefinition Height="264" />
                         </Grid.RowDefinitions>
 
-                        <StackPanel Grid.Row="0" Orientation="Horizontal">
-                            <Grid Width="420">
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MinWidth="200" MaxWidth="420" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
                                 <TextBox x:Name="LyricBox" Text="{Binding LyricInput, UpdateSourceTrigger=PropertyChanged}"
                                          KeyDown="OnLyricInputKeyDown" LostFocus="OnLyricInputLostFocus"
                                          ToolTip="输入歌词后按回车，按字典分解为最小声库单位" />
@@ -267,20 +314,24 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Grid>
-                            <Button Content="应用歌词" Command="{Binding CommitLyricCommand}" Margin="6,0,0,0" />
-                            <TextBlock Text="{Binding LyricStatus}" Margin="10,0,0,0" VerticalAlignment="Center"
+                            <Button Grid.Column="1" Content="" ToolTip="应用歌词" Command="{Binding CommitLyricCommand}" Margin="6,0,0,0"
+                                    controls:IconAssist.Icon="{StaticResource IcoApply}" />
+                            <TextBlock Grid.Column="2" Text="{Binding LyricStatus}" Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
                                        Foreground="{DynamicResource DimBrush}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        </Grid>
 
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,6">
+                        <WrapPanel Grid.Row="1" Margin="0,6,0,6">
                             <TextBlock Text="BPM" VerticalAlignment="Center" />
                             <TextBox Width="58" Margin="4,0,10,0" Text="{Binding Bpm, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Text="拍/小节" VerticalAlignment="Center" />
                             <TextBox Width="42" Margin="4,0,10,0" Text="{Binding BeatsPerBar, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Text="单位" VerticalAlignment="Center" />
                             <TextBox Width="42" Margin="4,0,10,0" Text="{Binding BeatUnit, UpdateSourceTrigger=LostFocus}" />
-                            <Button Content="{Binding RollModeText}" Command="{Binding ToggleRollModeCommand}" />
-                            <ToggleButton Content="画笔" Margin="6,0,0,0" IsChecked="{Binding IsPencil}" />
+                            <Button Content="" ToolTip="{Binding RollModeText}" Command="{Binding ToggleRollModeCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoCurve}" />
+                            <ToggleButton Content="" ToolTip="画笔" Margin="6,0,0,0" IsChecked="{Binding IsPencil}"
+                                          controls:IconAssist.Icon="{StaticResource IcoPencil}" />
                             <CheckBox Content="音高防抖" Margin="6,0,0,0" VerticalAlignment="Center"
                                       IsChecked="{Binding ElementName=PianoRoll, Path=SmoothPitch, Mode=TwoWay}"
                                       ToolTip="音高模式下右键绘制时对笔画做滑动平均，减少手抖" />
@@ -291,13 +342,15 @@
                                 <ComboBoxItem Content="小格：16" />
                                 <ComboBoxItem Content="小格：32" />
                             </ComboBox>
-                            <Button Content="导入 BGM" Margin="10,0,0,0" Command="{Binding ImportBgmCommand}" />
-                            <Button Content="清除 BGM" Command="{Binding ClearBgmCommand}" />
+                            <Button Content="" ToolTip="导入 BGM" Margin="10,0,0,0" Command="{Binding ImportBgmCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoMusic}" />
+                            <Button Content="" ToolTip="清除 BGM" Command="{Binding ClearBgmCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoDelete}" />
                             <TextBlock Text="{Binding BgmName}" Margin="6,0,0,0" VerticalAlignment="Center"
                                        MaxWidth="96" TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource DimBrush}"
                                        ToolTip="{Binding BgmName}" />
-                        </StackPanel>
+                        </WrapPanel>
 
                         <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                 CornerRadius="6" Padding="4">
@@ -326,22 +379,30 @@
                                      move smoothly; left/right scrolls by time, up/down by pitch row. -->
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                             VerticalAlignment="Top" Margin="0,1,6,0" Opacity="0.9">
-                                    <Button Content="◀" Width="24" Height="22" Padding="0" Margin="0"
+                                    <Button Content="" Width="24" Height="22" Padding="6,5" Margin="0"
+                                            controls:IconAssist.Icon="{StaticResource IcoLeft}"
+                                            controls:IconAssist.Size="12"
                                             PreviewMouseLeftButtonDown="OnRollPanLeft"
                                             PreviewMouseLeftButtonUp="OnRollHoldMouseUp"
                                             LostMouseCapture="OnRollHoldLostCapture"
                                             ToolTip="向左滑动视图（按住连续移动）" />
-                                    <Button Content="▶" Width="24" Height="22" Padding="0" Margin="2,0,0,0"
+                                    <Button Content="" Width="24" Height="22" Padding="6,5" Margin="2,0,0,0"
+                                            controls:IconAssist.Icon="{StaticResource IcoRight}"
+                                            controls:IconAssist.Size="12"
                                             PreviewMouseLeftButtonDown="OnRollPanRight"
                                             PreviewMouseLeftButtonUp="OnRollHoldMouseUp"
                                             LostMouseCapture="OnRollHoldLostCapture"
                                             ToolTip="向右滑动视图（按住连续移动）" />
-                                    <Button Content="▲" Width="24" Height="22" Padding="0" Margin="8,0,0,0"
+                                    <Button Content="" Width="24" Height="22" Padding="6,5" Margin="8,0,0,0"
+                                            controls:IconAssist.Icon="{StaticResource IcoUp}"
+                                            controls:IconAssist.Size="12"
                                             PreviewMouseLeftButtonDown="OnRollScrollUp"
                                             PreviewMouseLeftButtonUp="OnRollHoldMouseUp"
                                             LostMouseCapture="OnRollHoldLostCapture"
                                             ToolTip="向上滑动音高轴（按住连续移动）" />
-                                    <Button Content="▼" Width="24" Height="22" Padding="0" Margin="2,0,0,0"
+                                    <Button Content="" Width="24" Height="22" Padding="6,5" Margin="2,0,0,0"
+                                            controls:IconAssist.Icon="{StaticResource IcoDown}"
+                                            controls:IconAssist.Size="12"
                                             PreviewMouseLeftButtonDown="OnRollScrollDown"
                                             PreviewMouseLeftButtonUp="OnRollHoldMouseUp"
                                             LostMouseCapture="OnRollHoldLostCapture"
@@ -409,8 +470,10 @@
                                     <TextBox Margin="0,6,0,0" Text="{Binding UnitFormantText, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="7 个目标位置，用逗号分隔，必须递增：800,1200,2500,3400,4000,4500,5000" />
                                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                        <Button Content="手动设置" Command="{Binding ApplyUnitFormantsCommand}" />
-                                        <Button Content="恢复自动" Command="{Binding ClearUnitFormantsCommand}" />
+                                        <Button Content="" ToolTip="手动设置" Command="{Binding ApplyUnitFormantsCommand}"
+                                                controls:IconAssist.Icon="{StaticResource IcoSliders}" />
+                                        <Button Content="" ToolTip="恢复自动" Command="{Binding ClearUnitFormantsCommand}"
+                                                controls:IconAssist.Icon="{StaticResource IcoReset}" />
                                     </StackPanel>
                                     <CheckBox Margin="0,8,0,0" IsChecked="{Binding UnitUsesAbsoluteAudio}"
                                               Content="使用绝对样本路径"
@@ -485,9 +548,12 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <Button Content="添加节点" Command="{Binding AddNodeCommand}" />
-                                    <Button Content="删除选中节点" Command="{Binding RemoveNodeCommand}" />
-                                    <Button Content="缩放到全部" Command="{Binding FrameGraphCommand}" />
+                                    <Button Content="" ToolTip="添加节点" Command="{Binding AddNodeCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoNodeAdd}" />
+                                    <Button Content="" ToolTip="删除选中节点" Command="{Binding RemoveNodeCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoNodeRemove}" />
+                                    <Button Content="" ToolTip="缩放到全部" Command="{Binding FrameGraphCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoFrame}" />
                                 </StackPanel>
                             </DockPanel>
 
@@ -647,7 +713,8 @@
                                                     <TextBox Grid.Column="0"
                                                              Text="{Binding ScriptPath, UpdateSourceTrigger=LostFocus}"
                                                              ToolTip="外部 .py 文件，必须定义 compute(values) 并返回一个数值；越权时会被压缩封存隔离" />
-                                                    <Button Grid.Column="2" Content="浏览…"
+                                                    <Button Grid.Column="2" Content="" ToolTip="浏览…"
+                                                            controls:IconAssist.Icon="{StaticResource IcoOpen}"
                                                             Command="{Binding DataContext.BrowseScriptCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                 </Grid>
                                             </Grid>
@@ -668,7 +735,9 @@
                                                   Visibility="{Binding Kind, Converter={StaticResource NodeFieldVis}, ConverterParameter=Curve}">
                                                 <TextBlock Text="曲线关键点" FontSize="11" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource DimBrush}" />
-                                                <Button Content="添加" HorizontalAlignment="Right" FontSize="11"
+                                                <Button Content="" ToolTip="添加" HorizontalAlignment="Right" FontSize="11"
+                                                        controls:IconAssist.Icon="{StaticResource IcoAdd}"
+                                                        controls:IconAssist.Size="11"
                                                         Padding="10,2" Command="{Binding AddCurvePointCommand}" />
                                             </Grid>
                                             <ItemsControl ItemsSource="{Binding CurvePoints}"
@@ -702,8 +771,10 @@
                                                                 <TextBox Grid.Column="1"
                                                                          Text="{Binding Value, UpdateSourceTrigger=LostFocus}" />
                                                             </Grid>
-                                                            <Button Grid.Column="3" Content="✕" Width="26" Padding="0"
+                                                            <Button Grid.Column="3" Content="" Width="26" Padding="7,5"
                                                                     Margin="6,0,0,0" ToolTip="删除"
+                                                                    controls:IconAssist.Icon="{StaticResource IcoClose}"
+                                                                    controls:IconAssist.Size="11"
                                                                     Command="{Binding DataContext.RemoveCurvePointCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                                     CommandParameter="{Binding}" />
                                                         </Grid>
@@ -788,9 +859,12 @@
                             </Grid>
 
                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="+ 新建歌手" Command="{Binding AddSingerCommand}" />
-                                <Button Content="复制歌手" Command="{Binding DuplicateSingerCommand}" />
-                                <Button Content="删除歌手" Command="{Binding RemoveSingerCommand}" />
+                                <Button Content="" ToolTip="新建歌手" Command="{Binding AddSingerCommand}"
+                                        controls:IconAssist.Icon="{StaticResource IcoAdd}" />
+                                <Button Content="" ToolTip="复制歌手" Command="{Binding DuplicateSingerCommand}"
+                                        controls:IconAssist.Icon="{StaticResource IcoCopy}" />
+                                <Button Content="" ToolTip="删除歌手" Command="{Binding RemoveSingerCommand}"
+                                        controls:IconAssist.Icon="{StaticResource IcoDelete}" />
                             </StackPanel>
 
                             <TextBlock Text="空间解算" Margin="0,16,0,0" FontWeight="Bold" />
@@ -805,8 +879,9 @@
 
                             <TextBlock Text="歌手绑定栈：在「参数」页勾选“编辑歌手的绑定栈”即可在共享参数之上追加时间渐变等节点。"
                                        Margin="0,12,0,0" Foreground="{DynamicResource DimBrush}" TextWrapping="Wrap" />
-                            <Button Content="重新分析声库（共振峰 / 基频 / 气声）" Margin="0,10,0,0"
-                                    HorizontalAlignment="Left" Command="{Binding AnalyzeVoicebankCommand}" />
+                            <Button Content="" ToolTip="重新分析声库（共振峰 / 基频 / 气声）" Margin="0,10,0,0"
+                                    HorizontalAlignment="Left" Command="{Binding AnalyzeVoicebankCommand}"
+                                    controls:IconAssist.Icon="{StaticResource IcoWave}" />
                             <TextBlock Text="声库数据节点输出分解得到的 F1~F7 与气声系数；绑定声库后会自动在后台分解，不写任何附加文件。分解未完成的音节无法渲染。"
                                        Margin="0,6,0,0" Foreground="{DynamicResource DimBrush}" TextWrapping="Wrap" />
                             <TextBlock Text="共振峰由歌词管理：音节选择元音后，汇总节点未连线的输入自动跟随声库目标位置；也可在歌词页手动覆盖 F1~F7。"
@@ -826,8 +901,10 @@
                         <DockPanel Grid.Column="0">
                             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="刷新声库" Command="{Binding RefreshLibraryCommand}" />
-                                    <Button Content="加入发音段" Command="{Binding AddLibraryItemCommand}"
+                                    <Button Content="" ToolTip="刷新声库" Command="{Binding RefreshLibraryCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoRefresh}" />
+                                    <Button Content="" ToolTip="加入发音段" Command="{Binding AddLibraryItemCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoAdd}"
                                             CommandParameter="{Binding SelectedLibraryItem}" />
                                 </StackPanel>
                                 <TextBlock Text="{Binding LibraryRoot}" Margin="0,4,0,0"
@@ -859,8 +936,10 @@
                         <DockPanel Grid.Column="2">
                             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="导入字典" Command="{Binding ImportDictionaryCommand}" />
-                                    <Button Content="插入条目" Command="{Binding InsertDictionaryEntryCommand}" />
+                                    <Button Content="" ToolTip="导入字典" Command="{Binding ImportDictionaryCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoBook}" />
+                                    <Button Content="" ToolTip="插入条目" Command="{Binding InsertDictionaryEntryCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoAdd}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                     <TextBlock Text="起始拍" VerticalAlignment="Center" />
@@ -877,14 +956,20 @@
                                 <TextBlock Text="{Binding DictionaryPathText}" FontSize="11"
                                            Foreground="{DynamicResource DimBrush}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
-                                    <Button Content="导出歌词资产" Command="{Binding ExportLyricAssetCommand}" />
-                                    <Button Content="导入歌词资产" Command="{Binding ImportLyricAssetCommand}" />
-                                    <Button Content="导出参数资产" Command="{Binding ExportParameterAssetCommand}" />
-                                    <Button Content="导入参数资产" Command="{Binding ImportParameterAssetCommand}" />
+                                    <Button Content="" ToolTip="导出歌词资产" Command="{Binding ExportLyricAssetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoLyricOut}" />
+                                    <Button Content="" ToolTip="导入歌词资产" Command="{Binding ImportLyricAssetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoLyricIn}" />
+                                    <Button Content="" ToolTip="导出参数资产" Command="{Binding ExportParameterAssetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoParamOut}" />
+                                    <Button Content="" ToolTip="导入参数资产" Command="{Binding ImportParameterAssetCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoParamIn}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="导出音色" Command="{Binding ExportTimbreCommand}" />
-                                    <Button Content="导入音色" Command="{Binding ImportTimbreCommand}" />
+                                    <Button Content="" ToolTip="导出音色" Command="{Binding ExportTimbreCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoTimbreOut}" />
+                                    <Button Content="" ToolTip="导入音色" Command="{Binding ImportTimbreCommand}"
+                                            controls:IconAssist.Icon="{StaticResource IcoTimbreIn}" />
                                 </StackPanel>
                             </StackPanel>
                             <ListBox ItemsSource="{Binding DictionaryEntries}"
@@ -943,11 +1028,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="{Binding TransportLabel}" Padding="10,1" FontSize="11"
-                            Command="{Binding PlayCommand}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" />
                     <TextBlock Text="· 渲染中" Margin="10,0,0,0" Foreground="{DynamicResource AccentBrush}"
                                VerticalAlignment="Center"
@@ -1019,7 +1100,8 @@
                     </Expander>
                     <TextBlock Text="渲染完成前界面将保持锁定。" Margin="0,8,0,0" FontSize="11"
                                Foreground="{DynamicResource DimBrush}" />
-                    <Button Content="取消渲染" HorizontalAlignment="Right" Margin="0,14,0,0"
+                    <Button Content="" ToolTip="取消渲染" HorizontalAlignment="Right" Margin="0,14,0,0"
+                            controls:IconAssist.Icon="{StaticResource IcoClose}"
                             Padding="14,2" Command="{Binding CancelRenderCommand}" />
                 </StackPanel>
             </Border>
@@ -1053,6 +1135,47 @@
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="分解完成前界面将保持锁定。" Margin="0,8,0,0" FontSize="11"
                                Foreground="{DynamicResource DimBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+        <!-- Toast layer: warn / error messages pop up inside the main window and fade away by themselves. -->
+        <ItemsControl Grid.RowSpan="3" ItemsSource="{Binding Toasts}" IsHitTestVisible="False"
+                      VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,60,0,0">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border x:Name="Toast" Margin="0,0,0,6" Padding="14,8" CornerRadius="6"
+                            BorderThickness="1" BorderBrush="{DynamicResource WarnBrush}"
+                            Background="{DynamicResource PanelBrush}">
+                        <TextBlock x:Name="ToastText" Text="{Binding Message}" TextWrapping="Wrap"
+                                   MaxWidth="520" Foreground="{DynamicResource WarnBrush}" />
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                            <Setter TargetName="Toast" Property="BorderBrush" Value="{DynamicResource ErrorBrush}" />
+                            <Setter TargetName="ToastText" Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- In-window question dialog: keeps every popup inside the main window, no extra windows. -->
+        <Grid Grid.RowSpan="3" Background="#99000000"
+              Visibility="{Binding IsDialogOpen, Converter={StaticResource BoolToVis}}">
+            <Border Width="460" Padding="24,20" CornerRadius="10"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="{Binding DialogMessage}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                        <Button Content="{Binding DialogCancelText}" Style="{StaticResource TextButton}"
+                                MinWidth="80" Command="{Binding DialogCancelCommand}" />
+                        <Button Content="{Binding DialogConfirmText}" Style="{StaticResource TextButton}"
+                                MinWidth="80" Margin="8,0,0,0" Command="{Binding DialogConfirmCommand}"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentBrush}" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

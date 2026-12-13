@@ -971,6 +971,13 @@ public sealed record LogEntry(DateTime Time, string Kind, string Message)
 {
     public string TimeText => Time.ToString("HH:mm:ss");
     public bool IsWarning => Kind is "warn" or "error";
+    public bool IsError => Kind is "error";
+}
+
+/// <summary>One warn / error toast shown inside the main window; a timer removes it again.</summary>
+public sealed record ToastEntry(string Kind, string Message)
+{
+    public bool IsError => Kind is "error";
 }
 
 /// <summary>A row of the language combo box: shows the name declared by the language pack.</summary>

@@ -28,6 +28,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // The window only has to fit the screen: opening at the full design size on a smaller
+        // desktop would cut parts of the UI off.
+        var workArea = SystemParameters.WorkArea;
+        Width = Math.Min(Width, workArea.Width);
+        Height = Math.Min(Height, workArea.Height);
+
         DataContextChanged += (_, _) => AttachViewModel();
         Loaded += (_, _) =>
         {
@@ -39,6 +46,8 @@ public partial class MainWindow : Window
         Closing += OnWindowClosing;
     }
 
+    // The layout is authored for a 1480x900 window and stays fully usable down to the floor set by
+    // MainWindow's MinWidth / MinHeight, where the panes have shrunk as far as they can.
     private void AttachViewModel()
     {
         if (_viewModel is not null)

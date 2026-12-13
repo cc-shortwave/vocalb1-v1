@@ -13,8 +13,8 @@
     <Color x:Key="AccentSoftColor">#3C3C3C</Color>
     <Color x:Key="DataColor">#5AA9FF</Color>
     <Color x:Key="PitchColor">#F0F0F0</Color>
-    <Color x:Key="WarnColor">#C0C0C0</Color>
-    <Color x:Key="ErrorColor">#FFFFFF</Color>
+    <Color x:Key="WarnColor">#E7B339</Color>
+    <Color x:Key="ErrorColor">#E5534B</Color>
 
     <Color x:Key="HoverColor">#333333</Color>
     <Color x:Key="HoverBorderColor">#4A4A4A</Color>

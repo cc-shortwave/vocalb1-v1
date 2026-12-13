@@ -19,6 +19,7 @@
     <!-- 可双击运行的入口名 -->
     <AssemblyName>VocalB1</AssemblyName>
     <ApplicationIcon>..\..\..\VocalB1_Version_1.0.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>VocalB1.App</RootNamespace>
   </PropertyGroup>
 

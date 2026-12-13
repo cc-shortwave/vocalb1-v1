@@ -6,6 +6,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <!-- Dictionary 0 is the palette (replaceable at runtime); dictionary 1 holds the shared styles -->
                 <ResourceDictionary Source="Themes/Palette.Dark.xaml" />
+                <ResourceDictionary Source="Themes/Icons.xaml" />
                 <ResourceDictionary Source="Themes/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
