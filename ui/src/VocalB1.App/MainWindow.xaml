@@ -416,7 +416,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="260" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="350" />
                             </Grid.ColumnDefinitions>
 
                             <GroupBox Grid.Column="0" Header="发音段">
@@ -438,7 +437,7 @@
                                 </ListBox>
                             </GroupBox>
 
-                            <GroupBox Grid.Column="1" Header="歌词音节（元音 / 共振峰）" Margin="6,0,6,0">
+                            <GroupBox Grid.Column="1" Header="歌词音节（元音 / 共振峰）" Margin="6,0,0,0">
                                 <ListBox ItemsSource="{Binding LyricUnits}" SelectedItem="{Binding SelectedUnit}">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
@@ -452,34 +451,6 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
-                            </GroupBox>
-
-                            <GroupBox Grid.Column="2" Header="共振峰目标（Hz）">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding UnitFormantInfo}" TextWrapping="Wrap" FontSize="11"
-                                               Foreground="{DynamicResource DimBrush}" />
-                                    <!-- Graphical view of the 7 formant targets so the numbers are readable at a glance. -->
-                                    <controls:FormantBarsView Height="72" Margin="0,6,0,0"
-                                                              Values="{Binding UnitFormantValues}"
-                                                              Hint="{Binding UnitFormantHint}" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                        <TextBlock Text="元音" VerticalAlignment="Center" />
-                                        <ComboBox Width="60" Margin="4,0,0,0"
-                                                  ItemsSource="{Binding VowelChoices}"
-                                                  SelectedItem="{Binding UnitVowel}" />
-                                    </StackPanel>
-                                    <TextBox Margin="0,6,0,0" Text="{Binding UnitFormantText, UpdateSourceTrigger=PropertyChanged}"
-                                             ToolTip="7 个目标位置，用逗号分隔，必须递增：800,1200,2500,3400,4000,4500,5000" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                        <Button Content="" ToolTip="手动设置" Command="{Binding ApplyUnitFormantsCommand}"
-                                                controls:IconAssist.Icon="{StaticResource IcoSliders}" />
-                                        <Button Content="" ToolTip="恢复自动" Command="{Binding ClearUnitFormantsCommand}"
-                                                controls:IconAssist.Icon="{StaticResource IcoReset}" />
-                                    </StackPanel>
-                                    <CheckBox Margin="0,8,0,0" IsChecked="{Binding UnitUsesAbsoluteAudio}"
-                                              Content="使用绝对样本路径"
-                                              ToolTip="勾选后优先使用该音节的绝对音频路径，而不是声库音素解析。" />
-                                </StackPanel>
                             </GroupBox>
                         </Grid>
                     </Grid>
